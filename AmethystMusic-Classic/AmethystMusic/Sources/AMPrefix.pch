@@ -1,0 +1,25 @@
+// Amethyst Music Classic — iPhone OS 2.0 to iOS 6.1, Objective-C + UIKit.
+// Built with a deployment target of 2.0: every newer API is weak-linked, and AMClassic.h routes the
+// ones the app needs through wrappers. Every system header is imported here, before AMClassic.h's
+// macros (dispatch_async → AMDispatchAsync, …), so no header sees those macros.
+#import <Availability.h>
+
+#ifdef __OBJC__
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <AVFoundation/AVFoundation.h>
+#import <AudioToolbox/AudioToolbox.h>
+#import <MediaPlayer/MediaPlayer.h>
+#import <CoreImage/CoreImage.h>
+#import <MediaToolbox/MediaToolbox.h>
+#import <MobileCoreServices/MobileCoreServices.h>
+#import <Security/Security.h>
+#import <SystemConfiguration/SystemConfiguration.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <netinet/in.h>
+#import <math.h>
+#import "AMClassic.h"
+#import "AMCompat.h"
+#endif
