@@ -1,0 +1,11 @@
+// Amethyst Music (legacy) — iOS 7.0 to 14.x, Objective-C + UIKit.
+// Must keep compiling with Xcode 7.3 (iOS 9.3 SDK): no @available, no class properties, and any
+// API newer than the SDK is reached through respondsToSelector:/NSClassFromString at runtime.
+#import <Availability.h>
+
+#ifdef __OBJC__
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#import "AMCompat.h"
+#endif
