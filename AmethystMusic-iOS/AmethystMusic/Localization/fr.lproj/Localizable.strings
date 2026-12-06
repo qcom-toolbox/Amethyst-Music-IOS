@@ -100,6 +100,7 @@
 "error_network" = "erreur réseau";
 "error_download_failed" = "Téléchargement impossible : %1$@";
 "error_load_failed" = "Erreur de chargement";
+"error_no_audio_output" = "Aucune sortie audio disponible sur cet appareil";
 "create_account_error" = "Erreur lors de l'inscription";
 "lyrics" = "Paroles";
 "lrc_mode" = "Mode LRC";

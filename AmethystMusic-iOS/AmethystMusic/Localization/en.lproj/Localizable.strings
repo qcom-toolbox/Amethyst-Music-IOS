@@ -112,6 +112,7 @@
 "error_network" = "network error";
 "error_download_failed" = "Download failed: %1$@";
 "error_load_failed" = "Load failed";
+"error_no_audio_output" = "No audio output available on this device";
 "create_account_error" = "Error during registration";
 "lyrics" = "Lyrics";
 "lrc_mode" = "LRC Mode";

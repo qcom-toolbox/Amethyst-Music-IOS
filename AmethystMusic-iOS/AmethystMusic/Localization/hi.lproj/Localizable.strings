@@ -100,6 +100,7 @@
 "error_network" = "नेटवर्क त्रुटि";
 "error_download_failed" = "डाउनलोड विफल: %1$@";
 "error_load_failed" = "लोड करने में विफल";
+"error_no_audio_output" = "इस डिवाइस पर कोई ऑडियो आउटपुट उपलब्ध नहीं है";
 "create_account_error" = "पंजीकरण के दौरान त्रुटि";
 "lyrics" = "बोल";
 "lrc_mode" = "LRC मोड";

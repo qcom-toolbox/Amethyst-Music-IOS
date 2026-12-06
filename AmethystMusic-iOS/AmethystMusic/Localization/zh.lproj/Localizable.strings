@@ -100,6 +100,7 @@
 "error_network" = "网络错误";
 "error_download_failed" = "下载失败：%1$@";
 "error_load_failed" = "加载失败";
+"error_no_audio_output" = "此设备上没有可用的音频输出";
 "create_account_error" = "注册时出错";
 "lyrics" = "歌词";
 "lrc_mode" = "LRC 模式";

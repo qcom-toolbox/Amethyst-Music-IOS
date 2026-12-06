@@ -100,6 +100,7 @@
 "error_network" = "Netzwerkfehler";
 "error_download_failed" = "Download fehlgeschlagen: %1$@";
 "error_load_failed" = "Laden fehlgeschlagen";
+"error_no_audio_output" = "Auf diesem Gerät ist keine Audioausgabe verfügbar";
 "create_account_error" = "Fehler bei der Registrierung";
 "lyrics" = "Songtext";
 "lrc_mode" = "LRC-Modus";

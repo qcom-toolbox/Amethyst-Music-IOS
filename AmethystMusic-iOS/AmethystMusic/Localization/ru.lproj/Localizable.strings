@@ -100,6 +100,7 @@
 "error_network" = "ошибка сети";
 "error_download_failed" = "Ошибка загрузки: %1$@";
 "error_load_failed" = "Ошибка загрузки";
+"error_no_audio_output" = "На этом устройстве нет доступного аудиовыхода";
 "create_account_error" = "Ошибка при регистрации";
 "lyrics" = "Текст песни";
 "lrc_mode" = "Режим LRC";

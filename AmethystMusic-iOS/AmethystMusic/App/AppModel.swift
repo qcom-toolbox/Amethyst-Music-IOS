@@ -123,7 +123,13 @@ final class AppModel: ObservableObject {
         player.setPlaybackSpeed(prefs.defaultPlaybackSpeed)
         player.streamUrlProvider = { [weak self] in self?.playbackUrl($0) }
         player.coverUrlProvider = { [weak self] in self?.coverUrl($0) }
-        player.onPlaybackError = { [weak self] _ in self?.toast = tr("error_load_failed") }
+        player.onPlaybackError = { [weak self] _, failure in
+            self?.toast = tr(failure == .noAudioOutput ? "error_no_audio_output" : "error_load_failed")
+        }
+        player.fallbackDownloader = { [weak self] url in
+            guard let client = self?.client else { throw PurpleError("No server") }
+            return try await client.downloadStream(url)
+        }
         // Views read `model.player.…`; republish the player's (infrequent) changes through the model.
         player.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }

@@ -100,6 +100,7 @@
 "error_network" = "ネットワークエラー";
 "error_download_failed" = "ダウンロードに失敗しました: %1$@";
 "error_load_failed" = "読み込みに失敗しました";
+"error_no_audio_output" = "このデバイスでは利用できるオーディオ出力がありません";
 "create_account_error" = "登録中にエラーが発生しました";
 "lyrics" = "歌詞";
 "lrc_mode" = "LRCモード";

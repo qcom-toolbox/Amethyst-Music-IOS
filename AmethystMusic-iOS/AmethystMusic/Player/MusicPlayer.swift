@@ -2,6 +2,7 @@ import Combine
 import AVFoundation
 import MediaPlayer
 import UIKit
+import os
 
 /// Port of `MusicPlayer.kt` on top of AVPlayer. Keeps the Android queue model: a canonical
 /// `queue`, a pre-generated `shuffledQueue` when shuffle is on, bounded queues (library,
@@ -45,8 +46,28 @@ final class MusicPlayer: ObservableObject {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
-    /// Called when the current item fails to load (bad stream, server down, unsupported format).
-    var onPlaybackError: ((Track) -> Void)?
+    private var failObserver: NSObjectProtocol?
+    private static let log = Logger(subsystem: "com.amethyst-music.ios", category: "player")
+    /// Bumped on every load so async work (fallback downloads) for a replaced item is dropped.
+    private var loadToken = 0
+    /// When the current item was created / became ready, to spot items that "end" instantly.
+    private var itemLoadedAt = Date()
+    private var itemReadyAt: Date?
+    private var seekedSinceLoad = false
+    /// True while the current item is the downloaded-file fallback for a stream that failed.
+    private var playingFallback = false
+    private var fallbackFile: URL?
+    /// Downloads a stream to a local file with a proper extension; used when AVPlayer can't
+    /// stream a URL directly (set by AppModel to go through PurpleClient's URLSession).
+    var fallbackDownloader: ((URL) async throws -> URL)?
+    enum PlaybackFailure {
+        /// Bad stream, server down, unsupported format.
+        case loadFailed
+        /// The device has no audio output at all (e.g. some iOS virtual machines): nothing can play.
+        case noAudioOutput
+    }
+    /// Called when the current item can't be played; playback stops on that track.
+    var onPlaybackError: ((Track, PlaybackFailure) -> Void)?
     private var artworkTask: Task<Void, Never>?
     private var artworkCache: (Int, MPMediaItemArtwork)?
 
@@ -62,6 +83,14 @@ final class MusicPlayer: ObservableObject {
         player.automaticallyWaitsToMinimizeStalling = true
         equalizer.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &forwarders)
+        // Items are created without the EQ tap while the EQ is off; add it when it's turned on.
+        equalizer.$isEnabled
+            .removeDuplicates()
+            .sink { [weak self] enabled in
+                guard enabled, let self, let item = self.player.currentItem, item.audioMix == nil else { return }
+                self.equalizer.attach(to: item)
+            }
             .store(in: &forwarders)
         configureAudioSession()
         setupRemoteCommands()
@@ -120,8 +149,7 @@ final class MusicPlayer: ObservableObject {
 
     // MARK: Loading
 
-    private func makeItem(_ track: Track) -> AVPlayerItem? {
-        guard let url = streamUrlProvider?(track) else { return nil }
+    private func makeItem(url: URL) -> AVPlayerItem {
         var options: [String: Any] = [:]
         if !url.isFileURL, let cookies = HTTPCookieStorage.shared.cookies(for: url), !cookies.isEmpty {
             options[AVURLAssetHTTPCookiesKey] = cookies
@@ -129,7 +157,9 @@ final class MusicPlayer: ObservableObject {
         let asset = AVURLAsset(url: url, options: options)
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .spectral
-        equalizer.attach(to: item)
+        // The EQ tap is only inserted when the EQ is on: a tap in the render chain is one more
+        // thing that can break playback, and it does nothing while the EQ is off anyway.
+        if equalizer.isEnabled { equalizer.attach(to: item) }
         return item
     }
 
@@ -142,28 +172,120 @@ final class MusicPlayer: ObservableObject {
         currentTrack = track
         positionMs = startMs
         durationMs = track.duration * 1000
+        guard let url = streamUrlProvider?(track) else { return }
+        start(url: url, track: track, autoplay: autoplay, startMs: startMs, isFallback: false)
+        maybeTopUp()
+    }
+
+    private func start(url: URL, track: Track, autoplay: Bool, startMs: Int, isFallback: Bool) {
+        loadToken += 1
+        let token = loadToken
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        guard let item = makeItem(track) else { return }
+        if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
+        if !isFallback, let old = fallbackFile {
+            try? FileManager.default.removeItem(at: old)
+            fallbackFile = nil
+        }
+        playingFallback = isFallback
+        itemLoadedAt = Date()
+        itemReadyAt = nil
+        seekedSinceLoad = startMs > 0
+        let item = makeItem(url: url)
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.handleTrackEnded() }
+            MainActor.assumeIsolated {
+                guard let self, self.loadToken == token else { return }
+                self.handleTrackEnded(item: item, track: track)
+            }
+        }
+        failObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] note in
+            let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            MainActor.assumeIsolated {
+                guard let self, self.loadToken == token else { return }
+                self.handleLoadFailure(track: track, item: item, reason: "failed to play to end: \(error.map { "\($0)" } ?? "unknown")")
+            }
         }
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-            guard item.status == .failed else { return }
+            let status = item.status
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, self.player.currentItem === item else { return }
-                    self.player.pause()
-                    self.isPlaying = false
-                    self.updateNowPlaying()
-                    self.onPlaybackError?(track)
+                    guard let self, self.loadToken == token, self.player.currentItem === item else { return }
+                    if status == .readyToPlay {
+                        if self.itemReadyAt == nil { self.itemReadyAt = Date() }
+                    } else if status == .failed {
+                        self.handleLoadFailure(track: track, item: item, reason: "item failed: \(item.error.map { "\($0)" } ?? "unknown")")
+                    }
                 }
             }
         }
+        Self.log.info("loading track \(track.id, privacy: .public) from \(isFallback ? "downloaded file" : "stream", privacy: .public)")
         player.replaceCurrentItem(with: item)
         if startMs > 0 { player.seek(to: CMTime(value: CMTimeValue(startMs), timescale: 1000)) }
         if autoplay { resume() } else { isPlaying = false }
         updateNowPlaying()
-        maybeTopUp()
+    }
+
+    /// An item that "ends" almost as soon as it started didn't really play: the stream couldn't
+    /// be decoded or rendered. Advancing would just burn through the whole queue.
+    private func endedTooEarly(item: AVPlayerItem, track: Track) -> Bool {
+        if seekedSinceLoad { return false }
+        let expected = track.duration > 0 ? Double(track.duration) : (item.duration.isNumeric ? item.duration.seconds : 0)
+        guard expected >= 3 else { return false } // genuinely tiny files can end fast
+        let rate = Double(max(playbackSpeed, 0.25))
+        let wall = Date().timeIntervalSince(itemReadyAt ?? itemLoadedAt)
+        if wall < min(1.0, expected / rate / 2) { return true }
+        // Played position far short of the track length (decoder gave up early).
+        let played = item.currentTime().isNumeric ? item.currentTime().seconds : 0
+        if played < min(1.0, expected / 4) { return true }
+        // Media clock running far faster than real time: nothing is actually being rendered
+        // (e.g. no usable audio output), the item just races to its end.
+        return played > 5 && wall > 0 && played / wall > rate * 4
+    }
+
+    /// First failure of a remote stream: download the file through our own URLSession (server
+    /// cookies, self-signed certificates, a real file extension) and play it from disk. Second
+    /// failure, or a local file failing: stop on the current track and tell the user.
+    private func handleLoadFailure(track: Track, item: AVPlayerItem, reason: String) {
+        let errorLog = item.errorLog()?.events.map { "\($0.errorStatusCode) \($0.errorDomain) \($0.errorComment ?? "")" }.joined(separator: "; ") ?? ""
+        Self.log.error("track \(track.id, privacy: .public) \(reason, privacy: .public) [\(errorLog, privacy: .public)]")
+        let token = loadToken
+        player.pause()
+        if Self.hasNoAudioOutput {
+            // Retrying from a downloaded file can't help: there's nowhere to play the sound.
+            Self.log.error("no audio output route on this device")
+            stopOnError(track, .noAudioOutput)
+            return
+        }
+        if !playingFallback, let url = streamUrlProvider?(track), !url.isFileURL, let downloader = fallbackDownloader {
+            playingFallback = true // don't retry twice if several failure signals arrive
+            Task { @MainActor in
+                do {
+                    let file = try await downloader(url)
+                    guard self.loadToken == token else { try? FileManager.default.removeItem(at: file); return }
+                    self.fallbackFile = file
+                    Self.log.info("track \(track.id, privacy: .public) retrying from \(file.lastPathComponent, privacy: .public)")
+                    self.start(url: file, track: track, autoplay: true, startMs: 0, isFallback: true)
+                } catch {
+                    guard self.loadToken == token else { return }
+                    Self.log.error("track \(track.id, privacy: .public) download fallback failed: \(String(describing: error), privacy: .public)")
+                    self.stopOnError(track, .loadFailed)
+                }
+            }
+            return
+        }
+        stopOnError(track, .loadFailed)
+    }
+
+    /// True when the audio session reports no output port (no speaker, headphones, AirPlay...).
+    private static var hasNoAudioOutput: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.isEmpty
+    }
+
+    private func stopOnError(_ track: Track, _ failure: PlaybackFailure) {
+        loadToken += 1 // ignore any further signals from the dead item
+        player.pause()
+        isPlaying = false
+        updateNowPlaying()
+        onPlaybackError?(track, failure)
     }
 
     private func tick(_ time: CMTime) {
@@ -176,7 +298,12 @@ final class MusicPlayer: ObservableObject {
         if playing != isPlaying { isPlaying = playing; updateNowPlaying() }
     }
 
-    private func handleTrackEnded() {
+    private func handleTrackEnded(item: AVPlayerItem, track: Track) {
+        if endedTooEarly(item: item, track: track) {
+            handleLoadFailure(track: track, item: item, reason: "ended after \(String(format: "%.2f", Date().timeIntervalSince(itemReadyAt ?? itemLoadedAt)))s")
+            return
+        }
+        seekedSinceLoad = false
         if loopMode == 2 {
             player.seek(to: .zero)
             resume()
@@ -330,12 +457,15 @@ final class MusicPlayer: ObservableObject {
         if player.timeControlStatus != .paused || isPlaying {
             pause()
         } else if currentTrack != nil {
-            if player.currentItem == nil { load(index: activeIndex, autoplay: true) } else { resume() }
+            if player.currentItem == nil || player.currentItem?.status == .failed {
+                load(index: activeIndex, autoplay: true)
+            } else { resume() }
         }
     }
 
     func seek(to ms: Int) {
         player.seek(to: CMTime(value: CMTimeValue(ms), timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+        seekedSinceLoad = true
         positionMs = ms
         updateNowPlaying()
     }
@@ -400,6 +530,7 @@ final class MusicPlayer: ObservableObject {
     }
 
     func stop() {
+        loadToken += 1
         player.pause()
         player.replaceCurrentItem(with: nil)
         isPlaying = false

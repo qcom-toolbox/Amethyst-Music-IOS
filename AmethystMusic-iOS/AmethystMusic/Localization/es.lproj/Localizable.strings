@@ -100,6 +100,7 @@
 "error_network" = "error de red";
 "error_download_failed" = "Descarga fallida: %1$@";
 "error_load_failed" = "Error al cargar";
+"error_no_audio_output" = "No hay salida de audio disponible en este dispositivo";
 "create_account_error" = "Error durante el registro";
 "lyrics" = "Letras";
 "lrc_mode" = "Modo LRC";

@@ -65,6 +65,45 @@ final class PurpleClient: NSObject, URLSessionDelegate {
     func musicUrl(_ trackId: Int) -> URL { apiUrl("stream", extra: [URLQueryItem(name: "q", value: String(trackId))]) }
     func coverUrl(_ trackId: Int) -> URL { apiUrl("cover", extra: [URLQueryItem(name: "q", value: String(trackId))]) }
 
+    /// Downloads a stream URL to a temporary file named after the detected audio format, so
+    /// AVFoundation can identify it from the extension. Goes through `session` (cookies,
+    /// self-signed certificate trust), unlike AVPlayer's own loader.
+    func downloadStream(_ url: URL) async throws -> URL {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 120
+        let (tmp, response) = try await session.download(for: req, delegate: nil)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            try? FileManager.default.removeItem(at: tmp)
+            throw PurpleError("HTTP \(http.statusCode)")
+        }
+        let ext = Self.audioExtension(file: tmp, mime: response.mimeType)
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stream-\(UUID().uuidString)").appendingPathExtension(ext)
+        try FileManager.default.moveItem(at: tmp, to: dest)
+        return dest
+    }
+
+    /// Sniffs the first bytes; the server labels everything audio/mpeg whatever the file is.
+    static func audioExtension(file: URL, mime: String?) -> String {
+        let head = (try? FileHandle(forReadingFrom: file)).flatMap { h -> Data? in
+            defer { try? h.close() }
+            return h.readData(ofLength: 12)
+        } ?? Data()
+        let b = [UInt8](head)
+        func ascii(_ r: Range<Int>) -> String { b.count >= r.upperBound ? String(decoding: b[r], as: UTF8.self) : "" }
+        if ascii(0..<4) == "fLaC" { return "flac" }
+        if ascii(0..<4) == "RIFF" && ascii(8..<12) == "WAVE" { return "wav" }
+        if ascii(0..<4) == "OggS" { return "ogg" }
+        if ascii(4..<8) == "ftyp" { return "m4a" }
+        if ascii(0..<3) == "ID3" || (b.count >= 2 && b[0] == 0xFF && (b[1] & 0xE0) == 0xE0) { return "mp3" }
+        switch mime?.lowercased() {
+        case "audio/flac", "audio/x-flac": return "flac"
+        case "audio/wav", "audio/x-wav", "audio/wave": return "wav"
+        case "audio/mp4", "audio/x-m4a", "audio/aac": return "m4a"
+        default: return "mp3"
+        }
+    }
+
     // MARK: Requests
 
     private static func formEncode(_ params: [(String, String)]) -> Data {
