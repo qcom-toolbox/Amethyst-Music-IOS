@@ -1,14 +1,13 @@
+import Combine
 import AVFoundation
 import MediaToolbox
-import Observation
 import os
 
 /// iOS stand-in for Android's `android.media.audiofx.Equalizer` (+ `EqualizerManager.kt` and
 /// `EqualizerPreferences.kt`): the same five bands, ±15 dB range (in millibels, like Android),
 /// and the stock AOSP presets. Audio is filtered in an MTAudioProcessingTap attached to each
 /// AVPlayerItem, so it works for both streamed and downloaded tracks.
-@Observable
-final class EqualizerManager {
+final class EqualizerManager: ObservableObject {
     static let bandFrequencies: [Float] = [60, 230, 910, 3600, 14000]
     static let levelRange: ClosedRange<Int> = -1500...1500
 
@@ -26,13 +25,13 @@ final class EqualizerManager {
         ("Rock", [500, 300, -100, 300, 500]),
     ]
 
-    private(set) var isEnabled: Bool
-    private(set) var bandLevels: [Int]
+    @Published private(set) var isEnabled: Bool
+    @Published private(set) var bandLevels: [Int]
     /// -1 means custom.
-    private(set) var currentPreset: Int
+    @Published private(set) var currentPreset: Int
 
-    @ObservationIgnored let shared = EQSharedState()
-    @ObservationIgnored private let defaults = UserDefaults(suiteName: "equalizer_prefs") ?? .standard
+    let shared = EQSharedState()
+    private let defaults = UserDefaults(suiteName: "equalizer_prefs") ?? .standard
 
     init() {
         isEnabled = defaults.bool(forKey: "enabled")
@@ -81,21 +80,38 @@ final class EqualizerManager {
     /// Attaches an EQ tap to [item] once its audio track is known.
     func attach(to item: AVPlayerItem) {
         let shared = self.shared
-        Task {
+        Task { @MainActor in
             guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
                   let tap = EQTap.make(shared: shared) else { return }
             let params = AVMutableAudioMixInputParameters(track: track)
             params.audioTapProcessor = tap
             let mix = AVMutableAudioMix()
             mix.inputParameters = [params]
-            await MainActor.run { item.audioMix = mix }
+            item.audioMix = mix
         }
     }
 }
 
+/// os_unfair_lock with a stable address (OSAllocatedUnfairLock needs iOS 16).
+final class UnfairLock: @unchecked Sendable {
+    private let pointer: os_unfair_lock_t = {
+        let p = os_unfair_lock_t.allocate(capacity: 1)
+        p.initialize(to: os_unfair_lock())
+        return p
+    }()
+
+    deinit {
+        pointer.deinitialize(count: 1)
+        pointer.deallocate()
+    }
+
+    func lock() { os_unfair_lock_lock(pointer) }
+    func unlock() { os_unfair_lock_unlock(pointer) }
+}
+
 /// Settings read from the audio thread.
 final class EQSharedState: @unchecked Sendable {
-    private let lock = OSAllocatedUnfairLock()
+    private let lock = UnfairLock()
     private var enabled = false
     private var gains: [Float] = [0, 0, 0, 0, 0]
     private var version = 0

@@ -3,7 +3,7 @@ import SwiftUI
 /// Port of `HomeScreen.kt`: Recommended / Popular / Hidden Gems carousels, swapped for search
 /// results while a query is typed.
 struct HomeView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -26,14 +26,14 @@ struct HomeView: View {
         .navigationTitle(model.siteName)
         .toolbar {
             MainHeaderToolbar()
-            ToolbarItem(placement: .topBarTrailing) { FilterSortMenu() }
+            ToolbarItem(placement: .primaryAction) { FilterSortMenu() }
         }
         .appSearchable(model)
     }
 }
 
 struct HomeSection: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let title: String
     let tracks: [Track]
@@ -54,9 +54,9 @@ struct HomeSection: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .scrollTargetLayout()
+                    .scrollTargetLayoutCompat()
                 }
-                .scrollTargetBehavior(.viewAligned)
+                .viewAlignedScrolling()
             }
             .padding(.vertical, 16)
         }
@@ -64,7 +64,7 @@ struct HomeSection: View {
 }
 
 struct HomeTrackCard: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let track: Track
 
@@ -86,7 +86,7 @@ struct HomeTrackCard: View {
                         .padding(6)
                 }
             }
-            .contextMenu { TrackMenuItems(track: track) } preview: {
+            .contextMenuCompat { TrackMenuItems(track: track) } preview: {
                 CoverImage(url: model.coverUrl(track)).frame(width: 260, height: 260)
             }
             Text(track.title)
@@ -118,7 +118,7 @@ struct HomeTrackCardPlaceholder: View {
 // MARK: - Playlists tab (port of PlaylistGrid / PlaylistCard)
 
 struct PlaylistsView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     @State private var showCreate = false
 
@@ -147,20 +147,20 @@ struct PlaylistsView: View {
         .navigationTitle(model.siteName)
         .toolbar {
             MainHeaderToolbar()
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .primaryAction) {
                 Button { showCreate = true } label: { Image(systemName: "plus") }
                     .accessibilityLabel(tr("create_playlist"))
             }
         }
         .appSearchable(model)
         .sheet(isPresented: $showCreate) {
-            CreatePlaylistSheet().environment(model).environment(\.theme, theme)
+            CreatePlaylistSheet().environmentObject(model).environment(\.theme, theme)
         }
     }
 }
 
 struct PlaylistCard: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let playlist: Playlist
     @State private var confirmDelete = false

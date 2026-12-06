@@ -1,6 +1,6 @@
+import Combine
 import AVFoundation
 import MediaPlayer
-import Observation
 import UIKit
 
 /// Port of `MusicPlayer.kt` on top of AVPlayer. Keeps the Android queue model: a canonical
@@ -9,41 +9,50 @@ import UIKit
 /// an artist/album loops just that page's own tracks. Lock screen / Control Center controls
 /// replace the Android MediaSession notification; AirPlay replaces Google Cast.
 @MainActor
-@Observable
-final class MusicPlayer {
+final class MusicPlayer: ObservableObject {
     let equalizer = EqualizerManager()
+    private var forwarders = Set<AnyCancellable>()
 
-    private(set) var currentTrack: Track?
-    private(set) var isPlaying = false
-    private(set) var positionMs = 0
-    private(set) var durationMs = 0
-    private(set) var queue: [Track] = []
+    @Published private(set) var currentTrack: Track?
+    @Published private(set) var isPlaying = false
+    /// Position/duration live in their own object so the 4 Hz ticks only redraw the views that
+    /// show progress (seek bars, synced lyrics), not every screen observing the player.
+    let clock = PlaybackClock()
+    private(set) var positionMs: Int {
+        get { clock.positionMs }
+        set { if clock.positionMs != newValue { clock.positionMs = newValue } }
+    }
+    private(set) var durationMs: Int {
+        get { clock.durationMs }
+        set { if clock.durationMs != newValue { clock.durationMs = newValue } }
+    }
+    @Published private(set) var queue: [Track] = []
     /// The active playback order: shuffledQueue when shuffle is on, queue otherwise.
-    private(set) var activeQueue: [Track] = []
+    @Published private(set) var activeQueue: [Track] = []
     /// 0 = off, 1 = repeat all, 2 = repeat one.
-    private(set) var loopMode = 0
-    private(set) var shuffle = false
-    private(set) var playbackSpeed: Float = 1
+    @Published private(set) var loopMode = 0
+    @Published private(set) var shuffle = false
+    @Published private(set) var playbackSpeed: Float = 1
 
-    @ObservationIgnored private let player = AVPlayer()
-    @ObservationIgnored private var queueIndex = 0
-    @ObservationIgnored private var shuffledQueue: [Track] = []
-    @ObservationIgnored private var shuffleIndex = 0
-    @ObservationIgnored private var canGrow = false
-    @ObservationIgnored private var boundaryIndex = 0
-    @ObservationIgnored private var generator: ((Track, Set<Int>, [String], Int) -> [Track])?
-    @ObservationIgnored private var toppingUp = false
-    @ObservationIgnored private var timeObserver: Any?
-    @ObservationIgnored private var endObserver: NSObjectProtocol?
-    @ObservationIgnored private var statusObserver: NSKeyValueObservation?
+    private let player = AVPlayer()
+    private var queueIndex = 0
+    private var shuffledQueue: [Track] = []
+    private var shuffleIndex = 0
+    private var canGrow = false
+    private var boundaryIndex = 0
+    private var generator: ((Track, Set<Int>, [String], Int) -> [Track])?
+    private var toppingUp = false
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+    private var statusObserver: NSKeyValueObservation?
     /// Called when the current item fails to load (bad stream, server down, unsupported format).
-    @ObservationIgnored var onPlaybackError: ((Track) -> Void)?
-    @ObservationIgnored private var artworkTask: Task<Void, Never>?
-    @ObservationIgnored private var artworkCache: (Int, MPMediaItemArtwork)?
+    var onPlaybackError: ((Track) -> Void)?
+    private var artworkTask: Task<Void, Never>?
+    private var artworkCache: (Int, MPMediaItemArtwork)?
 
-    @ObservationIgnored var streamUrlProvider: ((Track) -> URL?)?
-    @ObservationIgnored var coverUrlProvider: ((Track) -> URL?)?
-    @ObservationIgnored var onIncrementPlay: ((Track) -> Void)?
+    var streamUrlProvider: ((Track) -> URL?)?
+    var coverUrlProvider: ((Track) -> URL?)?
+    var onIncrementPlay: ((Track) -> Void)?
 
     private static let targetUpcoming = 150
     private static let lowWatermark = 30
@@ -51,6 +60,9 @@ final class MusicPlayer {
     init() {
         player.allowsExternalPlayback = true
         player.automaticallyWaitsToMinimizeStalling = true
+        equalizer.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &forwarders)
         configureAudioSession()
         setupRemoteCommands()
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
@@ -351,7 +363,7 @@ final class MusicPlayer {
 
     func setPlaybackSpeed(_ speed: Float) {
         playbackSpeed = speed
-        player.defaultRate = speed
+        if #available(iOS 16.0, *) { player.defaultRate = speed }
         if player.timeControlStatus != .paused { player.rate = speed }
         updateNowPlaying()
     }
@@ -468,4 +480,10 @@ final class MusicPlayer {
             if self.currentTrack?.id == track.id { self.updateNowPlaying() }
         }
     }
+}
+
+@MainActor
+final class PlaybackClock: ObservableObject {
+    @Published fileprivate(set) var positionMs = 0
+    @Published fileprivate(set) var durationMs = 0
 }

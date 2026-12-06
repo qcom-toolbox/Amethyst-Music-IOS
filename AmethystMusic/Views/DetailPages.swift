@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - Artist page (port of ArtistScreen.kt)
 
 struct ArtistView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let name: String
     @State private var bio: ArtistBio?
@@ -51,7 +51,7 @@ struct ArtistView: View {
         .themedBackground(theme)
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .hiddenNavigationBarBackground()
         .task(id: name + model.currentLangCode) {
             loadingBio = true
             bio = await WikipediaClient.fetchBio(name, lang: model.currentLangCode)
@@ -63,7 +63,7 @@ struct ArtistView: View {
 // MARK: - Album page (port of AlbumScreen.kt)
 
 struct AlbumView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let name: String
 
@@ -99,14 +99,14 @@ struct AlbumView: View {
         .themedBackground(theme)
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .hiddenNavigationBarBackground()
     }
 }
 
 // MARK: - Playlist page (port of PlaylistScreen.kt)
 
 struct PlaylistDetailView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let playlistId: Int
     @State private var editMode: EditMode = .inactive
@@ -118,7 +118,7 @@ struct PlaylistDetailView: View {
         if let playlist = model.playlist(playlistId) {
             content(playlist)
         } else {
-            ContentUnavailableView(tr("no_playlists"), systemImage: "music.note.list")
+            EmptyStateView(title: tr("no_playlists"), systemImage: "music.note.list")
                 .themedBackground(theme)
         }
     }
@@ -203,14 +203,15 @@ struct PlaylistDetailView: View {
         .environment(\.editMode, $editMode)
         .navigationTitle(playlist.name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .hiddenNavigationBarBackground()
         .toolbar {
-            if canEdit {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(editing ? tr("done") : tr("edit")) {
+            ToolbarItem(placement: .primaryAction) {
+                if canEdit {
+                    Button {
                         withAnimation { editMode = editing ? .inactive : .active }
+                    } label: {
+                        Text(editing ? tr("done") : tr("edit")).fontWeight(editing ? .bold : .regular)
                     }
-                    .bold(editing)
                 }
             }
         }
@@ -223,7 +224,7 @@ struct PlaylistDetailView: View {
         }
         .sheet(isPresented: $showAddSongs) {
             AddSongsSheet(playlist: playlist, existing: Set(tracks.map(\.id)))
-                .environment(model)
+                .environmentObject(model)
                 .environment(\.theme, theme)
         }
     }
@@ -232,7 +233,7 @@ struct PlaylistDetailView: View {
 // MARK: - History page (port of HistoryScreen.kt)
 
 struct HistoryView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
 
     var body: some View {

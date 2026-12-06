@@ -1,6 +1,6 @@
+import Combine
 import Foundation
 import Network
-import Observation
 import SwiftUI
 
 enum Route: Hashable {
@@ -18,88 +18,88 @@ enum AppTab: Int, Hashable {
 
 /// Port of `AppViewModel.kt`.
 @MainActor
-@Observable
-final class AppModel {
-    @ObservationIgnored let prefs = Preferences()
-    @ObservationIgnored private let offlineLibrary = OfflineLibrary()
-    @ObservationIgnored private let downloader = TrackDownloader()
-    @ObservationIgnored private let lyricsService = LyricsService()
-    @ObservationIgnored private let monitor = NWPathMonitor()
-    @ObservationIgnored private(set) var client: PurpleClient?
+final class AppModel: ObservableObject {
+    let prefs = Preferences()
+    private let offlineLibrary = OfflineLibrary()
+    private let downloader = TrackDownloader()
+    private let lyricsService = LyricsService()
+    private let monitor = NWPathMonitor()
+    private(set) var client: PurpleClient?
     let player = MusicPlayer()
+    private var forwarders = Set<AnyCancellable>()
 
-    var screen: AppScreen
-    var offlineOnlyMode = false
-    var isOnline = true
-    var isCheckingConnection = false
-    var isAppInForeground = true
-    var showOfflineConfirmation = false
-    var toast: String?
-    @ObservationIgnored private var hasDeclinedOfflineThisSession = false
+    @Published var screen: AppScreen
+    @Published var offlineOnlyMode = false
+    @Published var isOnline = true
+    @Published var isCheckingConnection = false
+    @Published var isAppInForeground = true
+    @Published var showOfflineConfirmation = false
+    @Published var toast: String?
+    private var hasDeclinedOfflineThisSession = false
 
-    var serverUrl: String
-    var siteName = "Amethyst Music"
-    var isLoading = false
-    var error: String?
+    @Published var serverUrl: String
+    @Published var siteName = "Amethyst Music"
+    @Published var isLoading = false
+    @Published var error: String?
 
-    var tracks: [Track] = []
-    var offlineTracks: [Track] = []
-    var playlists: [Playlist] = []
-    var allGenres: [String] = []
-    var homeRecommended: [Track] = []
-    var homePopular: [Track] = []
-    var homeHiddenGems: [Track] = []
-    var listenHistory: [Track] = []
+    @Published var tracks: [Track] = []
+    @Published var offlineTracks: [Track] = []
+    @Published var playlists: [Playlist] = []
+    @Published var allGenres: [String] = []
+    @Published var homeRecommended: [Track] = []
+    @Published var homePopular: [Track] = []
+    @Published var homeHiddenGems: [Track] = []
+    @Published var listenHistory: [Track] = []
 
-    var selectedGenres: Set<String> = []
-    var ignoredGenres: Set<String>
-    var sortOrder: SortOrder = .popularity
-    var searchQuery = "" {
+    @Published var selectedGenres: Set<String> = []
+    @Published var ignoredGenres: Set<String>
+    @Published var sortOrder: SortOrder = .popularity
+    @Published var searchQuery = "" {
         didSet { if searchQuery.trimmingCharacters(in: .whitespaces).isEmpty { searchScope = .all } }
     }
-    var searchScope: SearchScope = .all
-    var selectedTab: AppTab = .home
-    var paths: [AppTab: NavigationPath] = [:]
+    @Published var searchScope: SearchScope = .all
+    @Published var selectedTab: AppTab = .home
+    @Published var paths: [AppTab: [Route]] = [:]
 
-    var language: String
-    var backgroundColor: UInt32
-    var useHarmony: Bool
-    var dynamicThemeEnabled: Bool
-    var dynamicThemeFullPlayerOnly: Bool
-    var dynamicFallbackColor: UInt32
-    var dynamicFallbackHarmony: Bool
-    var dynamicAlbumColor: RGB?
-    var dynamicAccentColor: RGB?
+    @Published var language: String
+    @Published var backgroundColor: UInt32
+    @Published var useHarmony: Bool
+    @Published var dynamicThemeEnabled: Bool
+    @Published var dynamicThemeFullPlayerOnly: Bool
+    @Published var dynamicFallbackColor: UInt32
+    @Published var dynamicFallbackHarmony: Bool
+    @Published var dynamicAlbumColor: RGB?
+    @Published var dynamicAccentColor: RGB?
 
-    var isAdmin: Bool
-    var adminModeEnabled: Bool
-    var artistLinksEnabled: Bool
-    var artistLinksInListsEnabled: Bool
-    var defaultPlaybackSpeed: Float
+    @Published var isAdmin: Bool
+    @Published var adminModeEnabled: Bool
+    @Published var artistLinksEnabled: Bool
+    @Published var artistLinksInListsEnabled: Bool
+    @Published var defaultPlaybackSpeed: Float
 
-    var showFullPlayer = false
-    var downloadedIds: Set<Int> = []
-    var downloadingIds: Set<Int> = []
-    var downloadProgress: [Int: Double] = [:]
-    var isBulkDownloading = false
-    var isBulkDownloadPaused = false
-    @ObservationIgnored private var bulkDownloadTask: Task<Void, Never>?
-    @ObservationIgnored private var isCancellingBulkDownload = false
+    @Published var showFullPlayer = false
+    @Published var downloadedIds: Set<Int> = []
+    @Published var downloadingIds: Set<Int> = []
+    @Published var downloadProgress: [Int: Double] = [:]
+    @Published var isBulkDownloading = false
+    @Published var isBulkDownloadPaused = false
+    private var bulkDownloadTask: Task<Void, Never>?
+    private var isCancellingBulkDownload = false
 
-    var lyrics: String?
-    var parsedLyrics: [LyricLine] = []
-    var isLoadingLyrics = false
-    var showLyrics = false
+    @Published var lyrics: String?
+    @Published var parsedLyrics: [LyricLine] = []
+    @Published var isLoadingLyrics = false
+    @Published var showLyrics = false
 
-    var trackToAddToPlaylist: Track?
-    var trackToEdit: Track?
-    var playlistTracks: [Int: [Track]] = [:]
+    @Published var trackToAddToPlaylist: Track?
+    @Published var trackToEdit: Track?
+    @Published var playlistTracks: [Int: [Track]] = [:]
 
-    @ObservationIgnored private var recentGenres: [String: Int]
-    @ObservationIgnored private var userAffinity = UserAffinity.empty
-    @ObservationIgnored private var recommendedTask: Task<Void, Never>?
-    @ObservationIgnored private var historyTask: Task<Void, Never>?
-    @ObservationIgnored private var lastTrackId: Int?
+    private var recentGenres: [String: Int]
+    private var userAffinity = UserAffinity.empty
+    private var recommendedTask: Task<Void, Never>?
+    private var historyTask: Task<Void, Never>?
+    private var lastTrackId: Int?
 
     init() {
         screen = prefs.hasServer ? .login : .setup
@@ -124,6 +124,10 @@ final class AppModel {
         player.streamUrlProvider = { [weak self] in self?.playbackUrl($0) }
         player.coverUrlProvider = { [weak self] in self?.coverUrl($0) }
         player.onPlaybackError = { [weak self] _ in self?.toast = tr("error_load_failed") }
+        // Views read `model.player.…`; republish the player's (infrequent) changes through the model.
+        player.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &forwarders)
         player.onIncrementPlay = { [weak self] track in
             guard let self, !self.offlineOnlyMode, let client = self.client else { return }
             Task { await client.incrementPlay(track.id) }
@@ -174,7 +178,7 @@ final class AppModel {
         isOnline = online
         guard !online else { return }
         Task {
-            try? await Task.sleep(for: .seconds(3)) // Debounce network drops
+            try? await sleep(seconds: 3) // Debounce network drops
             guard !isOnline, screen == .main, !offlineOnlyMode, !hasDeclinedOfflineThisSession else { return }
             if isAppInForeground || player.isPlaying { showOfflineConfirmation = true }
         }
@@ -218,13 +222,14 @@ final class AppModel {
     // MARK: Track changes (lyrics + dynamic color)
 
     private func observeTrackChanges() {
-        withObservationTracking { _ = player.currentTrack?.id } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.trackDidChange()
-                self.observeTrackChanges()
-            }
-        }
+        // @Published fires before the value is stored, so hop to the next main-queue turn.
+        player.$currentTrack
+            .map { $0?.id }
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.trackDidChange() }
+            .store(in: &forwarders)
     }
 
     private func trackDidChange() {
@@ -382,14 +387,12 @@ final class AppModel {
 
     // MARK: Navigation
 
-    func path(_ tab: AppTab) -> Binding<NavigationPath> {
-        Binding(get: { self.paths[tab] ?? NavigationPath() }, set: { self.paths[tab] = $0 })
+    func path(_ tab: AppTab) -> Binding<[Route]> {
+        Binding(get: { self.paths[tab] ?? [] }, set: { self.paths[tab] = $0 })
     }
 
     func push(_ route: Route) {
-        var p = paths[selectedTab] ?? NavigationPath()
-        p.append(route)
-        paths[selectedTab] = p
+        paths[selectedTab, default: []].append(route)
     }
 
     func openArtist(_ name: String) {
@@ -603,7 +606,7 @@ final class AppModel {
     /// Async variant for pull-to-refresh so the spinner tracks the real load.
     func refresh() async {
         loadLibrary()
-        while isLoading { try? await Task.sleep(for: .milliseconds(150)) }
+        while isLoading { try? await sleep(seconds: Double(150) / 1000) }
     }
 
     private func refreshHomeSections() {
@@ -860,7 +863,7 @@ final class AppModel {
                 isBulkDownloadPaused = false
             }
             for track in list {
-                while isBulkDownloadPaused && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
+                while isBulkDownloadPaused && !Task.isCancelled { try? await sleep(seconds: Double(300) / 1000) }
                 if Task.isCancelled { break }
                 let skip = downloadingIds.contains(track.id) || (skipIfDownloaded && downloadedIds.contains(track.id))
                 if !skip { await downloadInternal(track, client) }

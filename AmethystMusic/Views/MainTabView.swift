@@ -4,11 +4,10 @@ import SwiftUI
 /// Offline, Settings — only Offline/Settings in offline-only mode), each with its own
 /// NavigationStack, a shared search query, and the mini player above the tab bar.
 struct MainTabView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
 
     var body: some View {
-        @Bindable var model = model
         let tabs = TabView(selection: tabSelection) {
             if !model.offlineOnlyMode {
                 tabRoot(.home) { HomeView() }
@@ -42,14 +41,14 @@ struct MainTabView: View {
         .handlesArtistLinks(model)
         .fullScreenCover(isPresented: $model.showFullPlayer) {
             FullPlayerView()
-                .environment(model)
+                .environmentObject(model)
                 .handlesArtistLinks(model)
         }
         .sheet(item: $model.trackToAddToPlaylist) { track in
-            AddToPlaylistSheet(track: track).environment(model).environment(\.theme, theme)
+            AddToPlaylistSheet(track: track).environmentObject(model).environment(\.theme, theme)
         }
         .sheet(item: $model.trackToEdit) { track in
-            EditTrackSheet(track: track).environment(model).environment(\.theme, theme)
+            EditTrackSheet(track: track).environmentObject(model).environment(\.theme, theme)
         }
         .alert(tr("connection_lost"), isPresented: $model.showOfflineConfirmation) {
             Button(tr("switch_offline")) { model.confirmOfflineMode() }
@@ -67,7 +66,7 @@ struct MainTabView: View {
     private var tabSelection: Binding<AppTab> {
         Binding(get: { model.selectedTab }, set: { tab in
             if tab == model.selectedTab {
-                model.paths[tab] = NavigationPath()
+                model.paths[tab] = []
                 model.searchQuery = ""
             }
             model.selectedTab = tab
@@ -75,10 +74,9 @@ struct MainTabView: View {
     }
 
     @ViewBuilder
-    private func tabRoot<Content: View>(_ tab: AppTab, @ViewBuilder content: () -> Content) -> some View {
-        NavigationStack(path: model.path(tab)) {
+    private func tabRoot<Content: View>(_ tab: AppTab, @ViewBuilder content: @escaping () -> Content) -> some View {
+        RouteStack(path: model.path(tab)) {
             content()
-                .appDestinations()
                 .safeAreaInset(edge: .bottom) { LegacyMiniPlayerInset() }
         }
     }
@@ -86,7 +84,7 @@ struct MainTabView: View {
 
 /// Before iOS 26.1 (no tabViewBottomAccessory(isEnabled:)) the mini player sits just above the tab bar.
 private struct LegacyMiniPlayerInset: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -101,7 +99,7 @@ private struct LegacyMiniPlayerInset: View {
 }
 
 struct ToastView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -114,24 +112,9 @@ struct ToastView: View {
                 .padding(.top, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .task(id: message) {
-                    try? await Task.sleep(for: .seconds(2.5))
+                    try? await sleep(seconds: 2.5)
                     withAnimation { model.toast = nil }
                 }
-        }
-    }
-}
-
-extension View {
-    func appDestinations() -> some View {
-        navigationDestination(for: Route.self) { route in
-            switch route {
-            case .artist(let name): ArtistView(name: name)
-            case .album(let name): AlbumView(name: name)
-            case .playlist(let id): PlaylistDetailView(playlistId: id)
-            case .history: HistoryView()
-            case .equalizer: EqualizerView()
-            case .bulkDownload: BulkDownloadView()
-            }
         }
     }
 }
@@ -141,11 +124,11 @@ extension View {
 /// The header row from MainScreen.kt: site name (or "Offline"), the Offline / Go Online chip,
 /// and the Library filter menu.
 struct MainHeaderToolbar: ToolbarContent {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     var showFilter = false
 
     var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .primaryAction) {
             if model.offlineOnlyMode {
                 if model.isOnline {
                     Button { model.exitOfflineMode() } label: { Label(tr("go_online"), systemImage: "wifi") }
@@ -168,10 +151,9 @@ struct MainHeaderToolbar: ToolbarContent {
 
 /// Port of `FilterSortMenu` — sort order plus multi-select genre filter.
 struct FilterSortMenu: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        @Bindable var model = model
         Menu {
             Picker("Sort by", selection: $model.sortOrder) {
                 Text(tr("sort_popularity")).tag(SortOrder.popularity)
@@ -198,7 +180,7 @@ struct FilterSortMenu: View {
                   ? "line.3.horizontal.decrease.circle"
                   : "line.3.horizontal.decrease.circle.fill")
         }
-        .menuActionDismissBehavior(.disabled)
+        .keepMenuOpenOnSelection()
         .accessibilityLabel(tr("filter_sort"))
     }
 }
@@ -207,21 +189,37 @@ struct FilterSortMenu: View {
 
 extension View {
     /// The shared search bar + scope chips used by every tab.
+    @ViewBuilder
     func appSearchable(_ model: AppModel, includePlaylists: Bool = true) -> some View {
-        @Bindable var model = model
-        return searchable(text: $model.searchQuery, placement: .navigationBarDrawer(displayMode: .automatic), prompt: tr("search_placeholder"))
-            .searchScopes($model.searchScope, activation: .onTextEntry) {
-                ForEach(SearchScope.allCases.filter { includePlaylists || $0 != .playlists }, id: \.self) { scope in
-                    Text(tr(scope.labelKey)).tag(scope)
+        let query = Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 })
+        let scope = Binding(get: { model.searchScope }, set: { model.searchScope = $0 })
+        let scopes = SearchScope.allCases.filter { includePlaylists || $0 != .playlists }
+        let base = searchable(text: query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: tr("search_placeholder"))
+        if #available(iOS 16.4, *) {
+            base.searchScopes(scope, activation: .onTextEntry) {
+                ForEach(scopes, id: \.self) { Text(tr($0.labelKey)).tag($0) }
+            }
+        } else {
+            // Native scope bar isn't available: a segmented control under the search field instead.
+            base.safeAreaInset(edge: .top) {
+                if !model.searchQuery.isEmpty {
+                    Picker("", selection: scope) {
+                        ForEach(scopes, id: \.self) { Text(tr($0.labelKey)).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .background(.bar)
                 }
             }
+        }
     }
 }
 
 /// Port of the `TrackList` composable used for search results, the Library and Offline lists:
 /// artist / album / playlist result sections above the songs.
 struct TrackResultsList<Header: View>: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let tracks: [Track]
     var artists: [ArtistSummary] = []
@@ -281,7 +279,7 @@ extension TrackResultsList where Header == EmptyView {
 
 /// Search results shown by Home and Playlists while a query is typed.
 struct OnlineSearchResults: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     var body: some View {
         TrackResultsList(tracks: model.filteredTracks, artists: model.filteredArtists, albums: model.filteredAlbums,
                          playlists: model.filteredPlaylists, refresh: { await model.refresh() })
@@ -291,7 +289,7 @@ struct OnlineSearchResults: View {
 // MARK: - Tabs
 
 struct LibraryView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         let searching = !model.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
@@ -308,7 +306,7 @@ struct LibraryView: View {
 }
 
 struct OfflineView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         let searching = !model.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
@@ -317,7 +315,7 @@ struct OfflineView: View {
                          browsingList: searching ? nil : list,
                          refresh: {
                              model.recheckConnection()
-                             while model.isCheckingConnection { try? await Task.sleep(for: .milliseconds(150)) }
+                             while model.isCheckingConnection { try? await sleep(seconds: Double(150) / 1000) }
                          })
             .navigationTitle(model.offlineOnlyMode ? tr("tab_offline") : model.siteName)
             .toolbar { MainHeaderToolbar() }

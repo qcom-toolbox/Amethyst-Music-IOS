@@ -3,7 +3,7 @@ import SwiftUI
 /// Port of `SettingsScreen.kt` as a native grouped Form, in the same section order. Like
 /// Android, the shared search also filters the settings sections and shows matching songs below.
 struct SettingsView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     @State private var showUpload = false
     @State private var confirmLogout = false
@@ -19,7 +19,6 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        @Bindable var model = model
         let searching = !query.isEmpty
         let includeSettings = !searching || model.searchScope == .all
         let offline = model.offlineOnlyMode
@@ -60,9 +59,9 @@ struct SettingsView: View {
         .appSearchable(model, includePlaylists: !offline)
         .refreshable {
             model.recheckConnection()
-            while model.isCheckingConnection { try? await Task.sleep(for: .milliseconds(150)) }
+            while model.isCheckingConnection { try? await sleep(seconds: Double(150) / 1000) }
         }
-        .sheet(isPresented: $showUpload) { UploadSheet().environment(model).environment(\.theme, theme) }
+        .sheet(isPresented: $showUpload) { UploadSheet().environmentObject(model).environment(\.theme, theme) }
         .confirmationDialog(tr("logout"), isPresented: $confirmLogout, titleVisibility: .visible) {
             Button(tr("logout"), role: .destructive) { model.logout() }
         }
@@ -78,7 +77,6 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func settingsSections(offline: Bool) -> some View {
-        @Bindable var model = model
         let row = theme.panel
 
         if !offline && matches([tr("upload")]) {
@@ -134,7 +132,7 @@ struct SettingsView: View {
 
         if matches([tr("audio"), tr("equalizer"), tr("default_playback_speed"), tr("default_playback_speed_description")]) {
             Section(tr("audio")) {
-                NavigationLink(value: Route.equalizer) { Label(tr("equalizer"), systemImage: "slider.vertical.3") }
+                RouteRow(route: .equalizer) { Label(tr("equalizer"), systemImage: "slider.vertical.3") }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -156,7 +154,7 @@ struct SettingsView: View {
                 if !offline {
                     Button { model.refreshCache() } label: { Label(tr("refresh_cache"), systemImage: "arrow.clockwise") }
                 }
-                NavigationLink(value: Route.bulkDownload) { Label(tr("bulk_download"), systemImage: "square.and.arrow.down.on.square") }
+                RouteRow(route: .bulkDownload) { Label(tr("bulk_download"), systemImage: "square.and.arrow.down.on.square") }
             }
             .listRowBackground(row)
         }
@@ -241,7 +239,7 @@ struct SettingsView: View {
         if !offline && matches([tr("account"), tr("logout")]) {
             Section(tr("account")) {
                 if let user = model.prefs.savedUsername {
-                    LabeledContent(tr("username"), value: user)
+                    KeyValueRow(tr("username"), value: user)
                 }
                 Button(role: .destructive) { confirmLogout = true } label: {
                     Label(tr("logout"), systemImage: "rectangle.portrait.and.arrow.right")
@@ -252,7 +250,7 @@ struct SettingsView: View {
 
         if matches([tr("version"), version]) {
             Section {
-                LabeledContent(tr("version"), value: version)
+                KeyValueRow(tr("version"), value: version)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tr("about_made_by"))
                     Text(tr("about_backend"))
@@ -275,7 +273,7 @@ struct SettingsView: View {
 
 /// Horizontal row of round theme swatches (port of ThemePresetSwatch).
 struct ThemeSwatchRow: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     var presets: [ThemePreset] = ThemePreset.all
     let selected: (ThemePreset) -> Bool
@@ -319,12 +317,12 @@ struct ThemeSwatchRow: View {
 
 /// Wrapping chips for the ignored-genres list.
 struct GenreChips: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let genres: [String]
 
     var body: some View {
-        FlowLayout(spacing: 8) {
+        ChipFlow(spacing: 8) {
             ForEach(genres, id: \.self) { genre in
                 let ignored = model.ignoredGenres.contains(genre)
                 Button { model.setGenreIgnored(genre, !ignored) } label: {
@@ -345,6 +343,7 @@ struct GenreChips: View {
     }
 }
 
+@available(iOS 16.0, *)
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
 
@@ -376,7 +375,7 @@ struct FlowLayout: Layout {
 // MARK: - Equalizer (port of EqualizerScreen.kt)
 
 struct EqualizerView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -447,7 +446,7 @@ struct VerticalSlider: View {
 // MARK: - Bulk download (port of BulkDownloadScreen.kt)
 
 struct BulkDownloadView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
 
     var body: some View {

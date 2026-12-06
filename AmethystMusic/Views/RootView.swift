@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct RootView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -18,7 +18,7 @@ struct RootView: View {
         .tint(theme.accent)
         .preferredColorScheme(theme.isLight ? .light : .dark)
         .animation(.easeInOut(duration: 0.25), value: model.screen)
-        .onChange(of: scenePhase) { _, phase in
+        .onValueChange(of: scenePhase) { phase in
             model.setAppInForeground(phase == .active)
         }
     }
@@ -27,12 +27,12 @@ struct RootView: View {
 // MARK: - Server setup (port of ServerSetupScreen.kt)
 
 struct ServerSetupView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     @State private var url = ""
 
     var body: some View {
-        NavigationStack {
+        CompatNavigation {
             Form {
                 Section {
                     VStack(spacing: 12) {
@@ -94,13 +94,13 @@ struct ServerSetupView: View {
 // MARK: - Login (port of LoginScreen.kt)
 
 struct LoginView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     @State private var username = ""
     @State private var password = ""
 
     var body: some View {
-        NavigationStack {
+        CompatNavigation {
             Form {
                 Section {
                     VStack(spacing: 8) {

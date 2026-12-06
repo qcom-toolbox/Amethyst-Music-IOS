@@ -5,7 +5,7 @@ import SwiftUI
 /// lyrics toggle, more menu (playback speed + add to playlist), Up Next queue. AirPlay's route
 /// picker replaces the Google Cast button.
 struct FullPlayerView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var showQueue = false
     @State private var scrubbing: Double?
@@ -35,10 +35,10 @@ struct FullPlayerView: View {
         .preferredColorScheme(theme.isLight ? .light : .dark)
         .animation(.easeInOut(duration: 0.25), value: model.showLyrics)
         .sheet(isPresented: $showQueue) {
-            QueueSheet().environment(model).environment(\.theme, theme).handlesArtistLinks(model)
+            QueueSheet().environmentObject(model).environment(\.theme, theme).handlesArtistLinks(model)
         }
         .sheet(item: Binding(get: { model.trackToAddToPlaylist }, set: { model.trackToAddToPlaylist = $0 })) { track in
-            AddToPlaylistSheet(track: track).environment(model).environment(\.theme, theme)
+            AddToPlaylistSheet(track: track).environmentObject(model).environment(\.theme, theme)
         }
         .gesture(DragGesture(minimumDistance: 40).onEnded { v in
             if v.translation.height > 120 && abs(v.translation.width) < 80 { close() }
@@ -123,26 +123,28 @@ struct FullPlayerView: View {
             .padding(.horizontal, 28)
 
             // Seek bar
-            let duration = max(Double(player.durationMs), 1)
-            VStack(spacing: 2) {
-                Slider(value: Binding(get: { scrubbing ?? Double(player.positionMs) },
-                                      set: { scrubbing = $0 }),
-                       in: 0...duration) { editing in
-                    if !editing, let s = scrubbing {
-                        player.seek(to: Int(s))
-                        scrubbing = nil
+            ClockObserver(clock: player.clock) {
+                let duration = max(Double(player.durationMs), 1)
+                VStack(spacing: 2) {
+                    Slider(value: Binding(get: { scrubbing ?? Double(player.positionMs) },
+                                          set: { scrubbing = $0 }),
+                           in: 0...duration) { editing in
+                        if !editing, let s = scrubbing {
+                            player.seek(to: Int(s))
+                            scrubbing = nil
+                        }
                     }
+                    HStack {
+                        Text(formatTime(Int(scrubbing ?? Double(player.positionMs))))
+                        Spacer()
+                        Text(formatTime(player.durationMs))
+                    }
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(theme.textMuted)
                 }
-                HStack {
-                    Text(formatTime(Int(scrubbing ?? Double(player.positionMs))))
-                    Spacer()
-                    Text(formatTime(player.durationMs))
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(theme.textMuted)
+                .padding(.horizontal, 28)
+                .padding(.top, 16)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 16)
 
             TransportControls(theme: theme)
                 .padding(.horizontal, 28)
@@ -164,7 +166,7 @@ struct FullPlayerView: View {
 
 /// Shuffle / previous / play-pause / next / loop row, shared by the player and lyrics views.
 struct TransportControls: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     let theme: AppTheme
 
     var body: some View {
@@ -182,7 +184,7 @@ struct TransportControls: View {
             Button { player.togglePlayPause() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 30, weight: .bold))
-                    .contentTransition(.symbolEffect(.replace))
+                    .replaceSymbolTransition()
                     .foregroundStyle(theme.onAccent)
                     .frame(width: 72, height: 72)
                     .background(theme.accent, in: Circle())
@@ -206,13 +208,17 @@ struct TransportControls: View {
 /// Port of `LrcGuiOverlay`: synced lyrics that follow playback (tap a line to seek), or the
 /// plain text when there are no timestamps.
 struct LyricsView: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     let track: Track
     let theme: AppTheme
 
     var body: some View {
+        ClockObserver(clock: model.player.clock) { content }
+    }
+
+    private var content: some View {
         let player = model.player
-        VStack(spacing: 0) {
+        return         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 CoverImage(url: model.coverUrl(track))
                     .frame(width: 48, height: 48)
@@ -256,8 +262,8 @@ struct LyricsView: View {
                             .padding(.horizontal, 24)
                             .padding(.vertical, 200)
                         }
-                        .scrollIndicators(.hidden)
-                        .onChange(of: current) { _, idx in
+                        .hideScrollIndicators()
+                        .onValueChange(of: current) { idx in
                             withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(idx, anchor: .center) }
                         }
                         .onAppear { proxy.scrollTo(current, anchor: .center) }
@@ -297,14 +303,14 @@ struct LyricsView: View {
 
 /// Port of the Up Next bottom sheet.
 struct QueueSheet: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let queue = model.player.activeQueue
         let currentId = model.player.currentTrack?.id
-        NavigationStack {
+        CompatNavigation {
             ScrollViewReader { proxy in
                 List {
                     if queue.isEmpty {
@@ -329,8 +335,8 @@ struct QueueSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("done")) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .mediumSheet(allowLarge: true)
+        .visibleDragIndicator()
     }
 }
 
@@ -348,4 +354,12 @@ struct AirPlayButton: UIViewRepresentable {
     func updateUIView(_ view: AVRoutePickerView, context: Context) {
         view.tintColor = tint
     }
+}
+
+/// Re-renders its content whenever the playback position/duration ticks.
+struct ClockObserver<Content: View>: View {
+    @ObservedObject var clock: PlaybackClock
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
 }

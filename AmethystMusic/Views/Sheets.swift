@@ -5,14 +5,14 @@ import UniformTypeIdentifiers
 // MARK: - Create playlist (port of CreatePlaylistDialog)
 
 struct CreatePlaylistSheet: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var isPublic = true
 
     var body: some View {
-        NavigationStack {
+        CompatNavigation {
             Form {
                 TextField(tr("playlist_name"), text: $name)
                 Toggle(tr("public_playlist"), isOn: $isPublic)
@@ -31,20 +31,20 @@ struct CreatePlaylistSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .mediumSheet()
     }
 }
 
 // MARK: - Add to playlist (port of AddToPlaylistDialog)
 
 struct AddToPlaylistSheet: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     let track: Track
 
     var body: some View {
-        NavigationStack {
+        CompatNavigation {
             List {
                 if model.playlists.isEmpty {
                     Text(tr("no_playlists_available")).foregroundStyle(theme.textMuted)
@@ -76,14 +76,14 @@ struct AddToPlaylistSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("close")) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .mediumSheet(allowLarge: true)
     }
 }
 
 // MARK: - Add songs to a playlist (port of AddSongsToPlaylistDialog)
 
 struct AddSongsSheet: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     let playlist: Playlist
@@ -97,7 +97,7 @@ struct AddSongsSheet: View {
         let shown = q.isEmpty ? available : available.filter {
             SearchText.matches($0.title, q) || SearchText.matches($0.artist, q) || SearchText.matches($0.genre, q)
         }
-        NavigationStack {
+        CompatNavigation {
             List {
                 if available.isEmpty {
                     Text(tr("no_songs_available_to_add")).foregroundStyle(theme.textMuted)
@@ -145,7 +145,7 @@ struct AddSongsSheet: View {
 // MARK: - Upload (port of UploadDialog in MainScreen.kt)
 
 struct UploadSheet: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
@@ -155,10 +155,10 @@ struct UploadSheet: View {
     @State private var music: (data: Data, name: String)?
     @State private var cover: (data: Data, name: String)?
     @State private var pickingMusic = false
-    @State private var coverItem: PhotosPickerItem?
+    @State private var pickingCover = false
 
     var body: some View {
-        NavigationStack {
+        CompatNavigation {
             Form {
                 Section {
                     TextField(tr("label_title"), text: $title)
@@ -168,10 +168,10 @@ struct UploadSheet: View {
                 }
                 Section {
                     Button { pickingMusic = true } label: {
-                        LabeledContent(tr("label_music"), value: music?.name ?? tr("no_file_selected"))
+                        KeyValueRow(tr("label_music"), value: music?.name ?? tr("no_file_selected"))
                     }
-                    PhotosPicker(selection: $coverItem, matching: .images) {
-                        LabeledContent(tr("label_cover_art"), value: cover?.name ?? tr("optional"))
+                    Button { pickingCover = true } label: {
+                        KeyValueRow(tr("label_cover_art"), value: cover?.name ?? tr("optional"))
                     }
                 }
             }
@@ -200,7 +200,7 @@ struct UploadSheet: View {
                     if title.isEmpty { title = url.deletingPathExtension().lastPathComponent }
                 }
             }
-            .onChange(of: coverItem) { _, item in loadCover(item) { cover = $0 } }
+            .sheet(isPresented: $pickingCover) { CoverPhotoPicker { cover = ($0, "cover.jpg") }.ignoresSafeArea() }
         }
     }
 }
@@ -208,7 +208,7 @@ struct UploadSheet: View {
 // MARK: - Edit metadata (port of EditTrackDialog.kt, incl. the 5-step delete confirmation)
 
 struct EditTrackSheet: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     let track: Track
@@ -217,13 +217,13 @@ struct EditTrackSheet: View {
     @State private var album = ""
     @State private var genre = ""
     @State private var cover: (data: Data, name: String)?
-    @State private var coverItem: PhotosPickerItem?
+    @State private var pickingCover = false
     @State private var deleteStep = 0
 
     private static let deleteSteps = 5
 
     var body: some View {
-        NavigationStack {
+        CompatNavigation {
             Form {
                 Section {
                     HStack {
@@ -240,8 +240,8 @@ struct EditTrackSheet: View {
                     TextField(tr("label_artist"), text: $artist)
                     TextField(tr("label_album"), text: $album, prompt: Text(tr("optional")))
                     GenrePicker(genre: $genre)
-                    PhotosPicker(selection: $coverItem, matching: .images) {
-                        LabeledContent(tr("label_cover_art"), value: cover?.name ?? tr("keep_current"))
+                    Button { pickingCover = true } label: {
+                        KeyValueRow(tr("label_cover_art"), value: cover?.name ?? tr("keep_current"))
                     }
                 }
                 Section {
@@ -278,7 +278,7 @@ struct EditTrackSheet: View {
             } message: {
                 Text(tr("delete_confirm_\(min(max(deleteStep, 1), Self.deleteSteps))"))
             }
-            .onChange(of: coverItem) { _, item in loadCover(item) { cover = $0 } }
+            .sheet(isPresented: $pickingCover) { CoverPhotoPicker { cover = ($0, "cover.jpg") }.ignoresSafeArea() }
         }
         .onAppear {
             title = track.title
@@ -290,7 +290,7 @@ struct EditTrackSheet: View {
 }
 
 struct GenrePicker: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Binding var genre: String
 
     var body: some View {
@@ -303,12 +303,39 @@ struct GenrePicker: View {
     }
 }
 
-private func loadCover(_ item: PhotosPickerItem?, completion: @escaping ((data: Data, name: String)?) -> Void) {
-    guard let item else { completion(nil); return }
-    Task {
-        guard let data = try? await item.loadTransferable(type: Data.self) else { return }
-        // Re-encode to JPEG so HEIC photos upload in a format the PHP backend accepts.
-        let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9) ?? data
-        await MainActor.run { completion((jpeg, "cover.jpg")) }
+/// The system photo picker (PHPicker, iOS 14+). Photos are re-encoded to JPEG so HEIC images
+/// upload in a format the PHP backend accepts.
+struct CoverPhotoPicker: UIViewControllerRepresentable {
+    let onPick: (Data) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let parent: CoverPhotoPicker
+        init(_ parent: CoverPhotoPicker) { self.parent = parent }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            parent.dismiss()
+            guard let provider = results.first?.itemProvider,
+                  provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { return }
+            let onPick = parent.onPick
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                guard let data else { return }
+                let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9) ?? data
+                DispatchQueue.main.async { onPick(jpeg) }
+            }
+        }
     }
 }

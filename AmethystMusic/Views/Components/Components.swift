@@ -6,7 +6,7 @@ import SwiftUI
 /// UI language's word for "and". Taps arrive as `amethyst-artist://` links and are routed to the
 /// artist page by the `.handlesArtistLinks()` modifier installed at the root.
 struct ArtistNameText: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let artist: String
     var suffix: String? = nil
@@ -68,7 +68,7 @@ struct PlayingVisualizer: View {
         Image(systemName: "waveform")
             .font(.system(size: 20, weight: .semibold))
             .foregroundStyle(color)
-            .symbolEffect(.variableColor.iterative.reversing, options: .repeating)
+            .variableColorEffect()
     }
 }
 
@@ -77,7 +77,7 @@ struct PlayingVisualizer: View {
 /// The overflow menu shared by track rows, home cards and the queue — same items and order as
 /// the Android DropdownMenu in TrackItem.kt / HomeScreen.kt.
 struct TrackMenuItems: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     let track: Track
     var showDownloadActions = true
     var onRemoveFromPlaylist: (() -> Void)? = nil
@@ -110,7 +110,7 @@ struct TrackMenuItems: View {
 // MARK: - Track row (port of TrackRow in TrackItem.kt)
 
 struct TrackRow: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let track: Track
     var artistLinks: Bool = true
@@ -183,7 +183,7 @@ struct TrackRow: View {
 // MARK: - Artist / album / playlist result rows
 
 struct ArtistResultRow: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let artist: ArtistSummary
 
@@ -207,7 +207,7 @@ struct ArtistResultRow: View {
 }
 
 struct AlbumResultRow: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let album: AlbumSummary
 
@@ -232,7 +232,7 @@ struct AlbumResultRow: View {
 }
 
 struct PlaylistResultRow: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
     let playlist: Playlist
 
@@ -308,7 +308,7 @@ struct ResultSectionHeader: View {
 // MARK: - Mini player (port of MiniPlayerBar.kt)
 
 struct MiniPlayerBar: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -337,7 +337,7 @@ struct MiniPlayerBar: View {
                 Button { model.player.togglePlayPause() } label: {
                     Image(systemName: model.player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.title2)
-                        .contentTransition(.symbolEffect(.replace))
+                        .replaceSymbolTransition()
                         .frame(width: 32)
                 }
                 .accessibilityLabel(model.player.isPlaying ? tr("pause") : tr("play"))
@@ -410,7 +410,7 @@ struct BlurredHero<Center: View>: View {
 extension View {
     /// Applies the app's background behind lists/forms so native components pick up the theme.
     func themedBackground(_ theme: AppTheme) -> some View {
-        scrollContentBackground(.hidden)
+        hideScrollContentBackground()
             .background(theme.background.ignoresSafeArea())
     }
 }
