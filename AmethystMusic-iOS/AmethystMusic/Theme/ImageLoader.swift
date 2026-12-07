@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
 /// Small replacement for Coil: memory + disk-cached image loading that also handles local
 /// file URLs (downloaded covers) and the server's cookie session.
@@ -16,7 +17,10 @@ actor ImageLoader {
         return URLSession(configuration: config)
     }()
 
-    init() { memory.countLimit = 400 }
+    init() {
+        memory.countLimit = 300
+        memory.totalCostLimit = 48 * 1024 * 1024 // decoded bytes; an A9 has little RAM to spare
+    }
 
     nonisolated func cached(_ url: URL) -> UIImage? { memory.object(forKey: url as NSURL) }
 
@@ -24,21 +28,44 @@ actor ImageLoader {
         if let img = memory.object(forKey: url as NSURL) { return img }
         if let task = inFlight[url] { return await task.value }
         let session = self.session
-        let task = Task<UIImage?, Never> {
+        // Detached so downloads and decodes run in parallel off the actor (and off the main
+        // thread); before, every cover was decoded one after another inside the actor.
+        let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
             let data: Data?
             if url.isFileURL {
                 data = try? Data(contentsOf: url)
             } else {
                 data = try? await session.data(from: url).0
             }
-            guard let data, let image = UIImage(data: data) else { return nil }
-            return image.preparingThumbnail(of: CGSize(width: 600, height: 600 * image.size.height / max(image.size.width, 1))) ?? image
+            guard let data else { return nil }
+            return Self.decode(data, maxPixel: 600)
         }
         inFlight[url] = task
         let result = await task.value
         inFlight[url] = nil
-        if let result { memory.setObject(result, forKey: url as NSURL) }
+        if let result {
+            let cost = Int(result.size.width * result.size.height * result.scale * result.scale * 4)
+            memory.setObject(result, forKey: url as NSURL, cost: cost)
+        }
         return result
+    }
+
+    /// Decodes straight to a bitmap no bigger than [maxPixel] with ImageIO, without first
+    /// inflating the full-size image, and forces the decode here so the main thread doesn't
+    /// pay for it the first time the cover is drawn. Smaller images are never upscaled.
+    nonisolated static func decode(_ data: Data, maxPixel: Int) -> UIImage? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options) else { return nil }
+        let thumbOptions = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ] as CFDictionary
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions) else {
+            return UIImage(data: data)
+        }
+        return UIImage(cgImage: cg)
     }
 
     func clear() {
@@ -61,7 +88,7 @@ struct CoverImage: View {
         Rectangle()
             .fill(theme.border)
             .overlay {
-                if let image {
+                if let image = image ?? url.flatMap(ImageLoader.shared.cached) {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     Image(systemName: placeholder)

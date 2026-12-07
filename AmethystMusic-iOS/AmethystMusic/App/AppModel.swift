@@ -270,10 +270,10 @@ final class AppModel: ObservableObject {
         Task {
             guard let image = await ImageLoader.shared.image(for: url), player.currentTrack?.id == track.id else { return }
             let colors = await Task.detached { AlbumArtColorExtractor.extract(from: image) }.value
-            withAnimation(.easeInOut(duration: 0.6)) {
-                dynamicAlbumColor = colors?.background
-                dynamicAccentColor = colors?.accent
-            }
+            // No withAnimation: animating it made every visible view in the app re-render
+            // for 0.6 s on each track change, which stuttered badly on older iPhones.
+            if dynamicAlbumColor != colors?.background { dynamicAlbumColor = colors?.background }
+            if dynamicAccentColor != colors?.accent { dynamicAccentColor = colors?.accent }
         }
     }
 

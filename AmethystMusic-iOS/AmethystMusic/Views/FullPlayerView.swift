@@ -246,28 +246,8 @@ struct LyricsView: View {
                 } else if !model.parsedLyrics.isEmpty {
                     let lines = model.parsedLyrics
                     let current = max(0, (lines.lastIndex { $0.timeMs <= player.positionMs }) ?? 0)
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 18) {
-                                ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                                    Text(line.text.isEmpty ? "♪" : line.text)
-                                        .font(.title2.weight(.bold))
-                                        .foregroundStyle(i == current ? theme.text : theme.textMuted.opacity(i < current ? 0.5 : 0.8))
-                                        .scaleEffect(i == current ? 1.0 : 0.96, anchor: .leading)
-                                        .animation(.easeOut(duration: 0.25), value: current)
-                                        .id(i)
-                                        .onTapGesture { player.seek(to: line.timeMs) }
-                                }
-                            }
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 200)
-                        }
-                        .hideScrollIndicators()
-                        .onValueChange(of: current) { idx in
-                            withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(idx, anchor: .center) }
-                        }
-                        .onAppear { proxy.scrollTo(current, anchor: .center) }
-                    }
+                    SyncedLyricsList(lines: lines, current: current, theme: theme) { player.seek(to: $0) }
+                        .equatable()
                 } else {
                     ScrollView {
                         Text(model.lyrics ?? tr("no_lyrics"))
@@ -362,4 +342,49 @@ struct ClockObserver<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View { content() }
+}
+
+/// The synced lyric lines. Kept apart (and Equatable) so it only redraws when the current
+/// line changes, not on every playback tick. The current line sits about a third of the way
+/// down; the first lines start at the top instead of below a screen of empty space.
+private struct SyncedLyricsList: View, Equatable {
+    let lines: [LyricLine]
+    let current: Int
+    let theme: AppTheme
+    let seek: (Int) -> Void
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.current == b.current && a.lines.count == b.lines.count && a.lines.first?.timeMs == b.lines.first?.timeMs
+            && a.theme == b.theme
+    }
+
+    private static let anchor = UnitPoint(x: 0, y: 0.3)
+
+    var body: some View {
+        GeometryReader { geo in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
+                            Text(line.text.isEmpty ? "♪" : line.text)
+                                .font(.title2.weight(.bold))
+                                .foregroundStyle(i == current ? theme.text : theme.textMuted.opacity(i < current ? 0.5 : 0.8))
+                                .scaleEffect(i == current ? 1.0 : 0.96, anchor: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(i)
+                                .onTapGesture { seek(line.timeMs) }
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 32)
+                    .padding(.bottom, geo.size.height * 0.7)
+                }
+                .hideScrollIndicators()
+                .onValueChange(of: current) { idx in
+                    withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(idx, anchor: Self.anchor) }
+                }
+                .onAppear { proxy.scrollTo(current, anchor: Self.anchor) }
+            }
+        }
+    }
 }

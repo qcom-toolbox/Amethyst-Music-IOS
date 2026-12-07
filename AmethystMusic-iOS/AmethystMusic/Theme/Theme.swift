@@ -212,39 +212,86 @@ struct ThemePreset: Identifiable, Hashable {
 enum AlbumArtColorExtractor {
     static func extract(from image: UIImage) -> (background: RGB, accent: RGB)? {
         guard let cg = image.cgImage else { return nil }
-        let size = 32
+        return extract(cgImage: cg)
+    }
+
+    /// Picks colours that actually appear on the cover and only moves their lightness, just
+    /// enough to keep text readable. (The old version forced the background to 12 % lightness,
+    /// took the hue of whatever bucket was most common even for black/white art, and boosted the
+    /// accent into neon, so the palette often didn't look like the cover.)
+    static func extract(cgImage cg: CGImage) -> (background: RGB, accent: RGB)? {
+        let size = 40
         var pixels = [UInt8](repeating: 0, count: size * size * 4)
         guard let ctx = CGContext(data: &pixels, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
                                   space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .medium
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: size, height: size))
 
-        // Bucket by hue/lightness and weight by population; the dominant bucket becomes the
-        // background, the most saturated well-populated bucket becomes the accent.
-        var buckets: [Int: (count: Int, r: Double, g: Double, b: Double)] = [:]
-        for i in stride(from: 0, to: pixels.count, by: 4) {
-            let c = RGB(r: Double(pixels[i]) / 255, g: Double(pixels[i + 1]) / 255, b: Double(pixels[i + 2]) / 255)
-            let (h, s, l) = c.hsl
-            let key = (Int(h / 30) * 100) + (Int(s * 3) * 10) + Int(l * 5)
-            var e = buckets[key] ?? (0, 0, 0, 0)
-            e.count += 1; e.r += c.r; e.g += c.g; e.b += c.b
-            buckets[key] = e
+        // Chromatic pixels go into 12 hue families (mean RGB kept, so averages stay true to the
+        // art); greys/near-black/near-white are pooled separately.
+        struct Bin { var n = 0.0, r = 0.0, g = 0.0, b = 0.0, sat = 0.0
+            var mean: RGB { RGB(r: r / n, g: g / n, b: b / n) } }
+        var hues = [Bin](repeating: Bin(), count: 12)
+        var grey = Bin()
+        var total = 0.0
+        for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 3] > 128 {
+            let a = Double(pixels[i + 3]) / 255
+            let c = RGB(r: Double(pixels[i]) / 255 / a, g: Double(pixels[i + 1]) / 255 / a, b: Double(pixels[i + 2]) / 255 / a)
+            let (h, sat, l) = c.hsl
+            total += 1
+            if sat < 0.18 || l < 0.08 || l > 0.93 {
+                grey.n += 1; grey.r += c.r; grey.g += c.g; grey.b += c.b
+            } else {
+                let k = Int(h / 30) % 12
+                hues[k].n += 1; hues[k].r += c.r; hues[k].g += c.g; hues[k].b += c.b; hues[k].sat += sat
+            }
         }
-        let avg = buckets.values.map { (count: $0.count, color: RGB(r: $0.r / Double($0.count), g: $0.g / Double($0.count), b: $0.b / Double($0.count))) }
-        guard let dominant = avg.max(by: { $0.count < $1.count }) else { return nil }
-        let (h, s, _) = dominant.color.hsl
-        let background = RGB.fromHSL(h, min(s, 0.6), 0.12)
+        guard total > 0 else { return nil }
+        let chromaticTotal = hues.reduce(0) { $0 + $1.n }
+        let ranked = hues.indices.filter { hues[$0].n > 0 }.sorted { hues[$0].n > hues[$1].n }
+        // For the background, vivid families count a bit more than dull ones of the same size
+        // (pink hair over beige skin), so the colour people notice wins.
+        let bgWeight = { (k: Int) -> Double in hues[k].n * (0.6 + hues[k].sat / hues[k].n) }
 
-        let vivid = avg
-            .filter { $0.count >= 8 }
-            .max { a, b in
-                let sa = a.color.hsl, sb = b.color.hsl
-                return sa.s * (1 - abs(sa.l - 0.5)) * log(Double(a.count)) < sb.s * (1 - abs(sb.l - 0.5)) * log(Double(b.count))
-            }?.color ?? dominant.color
-        var (ah, as_, al) = vivid.hsl
-        as_ = min(max(as_ + 0.2, 0.45), 0.95)
-        al = min(max(al, 0.6), 0.8)
-        let accent = vivid.hsl.s < 0.1 ? Palette.white : RGB.fromHSL(ah, as_, al)
-        return (background, accent)
+        // Background: the main colour family if colour covers a real part of the cover,
+        // otherwise the cover's grey/black/white tone (kept neutral instead of an invented hue).
+        let bgBin: Int? = (chromaticTotal / total >= 0.2) ? ranked.max { bgWeight($0) < bgWeight($1) } : nil
+        var bg = bgBin.map { hues[$0].mean } ?? (grey.n > 0 ? grey.mean : RGB(r: 0.1, g: 0.1, b: 0.1))
+        var (bh, bs, bl) = bg.hsl
+        bs = bgBin == nil ? min(bs, 0.12) : min(bs, 0.7)
+        // Darkened yellows/skin tones turn olive-brown, so keep them close to neutral.
+        if bgBin != nil, bh >= 35, bh <= 75 { bs = min(bs, 0.22) }
+        bl = min(bl, 0.18)
+        bg = RGB.fromHSL(bh, bs, bl)
+        // White text must stay easy to read on it, with room left for a vivid accent.
+        while RGB.contrast(Palette.white, bg) < 11, bl > 0.04 {
+            bl -= 0.01
+            bg = RGB.fromHSL(bh, bs, bl)
+        }
+
+        // Accent: the most vivid colour family (share × saturation), preferring one that differs
+        // from the background's; lightened only as far as needed to read on the background.
+        let candidates = ranked.filter { hues[$0].n / total >= 0.03 }
+        let score = { (k: Int) -> Double in (hues[k].n / total) * (hues[k].sat / hues[k].n) }
+        let others = candidates.filter { $0 != bgBin }
+        let pick = (others.max { score($0) < score($1) }).flatMap { k -> Int? in
+            guard let b = bgBin else { return k }
+            return score(k) >= score(b) * 0.35 ? k : b
+        } ?? candidates.max { score($0) < score($1) }
+        var accent: RGB
+        if let k = pick {
+            var (ah, asat, al) = hues[k].mean.hsl
+            asat = min(max(asat, 0.5), 0.9)
+            al = min(max(al, 0.5), 0.7)
+            accent = RGB.fromHSL(ah, asat, al)
+            while RGB.contrast(accent, bg) < 4.5, al < 0.92 {
+                al += 0.02
+                accent = RGB.fromHSL(ah, asat, al)
+            }
+        } else {
+            accent = RGB.fromHSL(bh, min(bs, 0.2), 0.86) // monochrome art: soft near-white
+        }
+        return (bg, accent)
     }
 }
