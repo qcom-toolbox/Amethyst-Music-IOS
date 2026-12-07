@@ -75,7 +75,7 @@ struct FullPlayerView: View {
                             ForEach(playbackSpeeds, id: \.self) { Text(formatSpeed($0)).tag($0) }
                         }
                     } label: {
-                        Label("\(tr("playback_speed")) · \(formatSpeed(player.playbackSpeed))", systemImage: "gauge.with.dots.needle.67percent")
+                        Label("\(tr("playback_speed")) · \(formatSpeed(player.playbackSpeed))", systemImage: SFSymbol.compat("gauge.with.dots.needle.67percent", fallback: "speedometer"))
                     }
                     if !model.offlineOnlyMode {
                         Button { model.trackToAddToPlaylist = track } label: { Label(tr("add_to_playlist"), systemImage: "text.badge.plus") }

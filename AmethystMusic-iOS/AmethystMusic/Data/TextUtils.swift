@@ -22,11 +22,17 @@ enum SearchText {
 
     static func matches(_ text: String, _ query: String) -> Bool {
         if query.isEmpty { return true }
-        let t = Array(text)
-        let q = Array(query)
-        if t.isEmpty { return false }
-        for start in 0..<t.count where matchesAt(t, start, q) { return true }
+        if text.isEmpty { return false }
+        // Fold case and apostrophes once per string, not once per compared character.
+        let t = fold(text)
+        let q = fold(query)
+        if t.count < q.count && !t.contains(where: isSkippable) { return false }
+        for start in 0..<t.count where t[start] == q[0] && matchesAt(t, start, q) { return true }
         return false
+    }
+
+    private static func fold(_ s: String) -> [Character] {
+        s.lowercased().map { apostrophes.contains($0) ? "'" : $0 }
     }
 
     private static func matchesAt(_ text: [Character], _ start: Int, _ query: [Character]) -> Bool {
@@ -34,7 +40,7 @@ enum SearchText {
         var ti = start
         while qi < query.count {
             if ti >= text.count { return false }
-            if canonical(query[qi]) == canonical(text[ti]) {
+            if query[qi] == text[ti] {
                 qi += 1; ti += 1
             } else if isSkippable(text[ti]) {
                 ti += 1
@@ -43,10 +49,6 @@ enum SearchText {
             }
         }
         return true
-    }
-
-    private static func canonical(_ c: Character) -> Character {
-        apostrophes.contains(c) ? "'" : Character(c.lowercased())
     }
 
     private static func isSkippable(_ c: Character) -> Bool {

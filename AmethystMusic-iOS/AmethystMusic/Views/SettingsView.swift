@@ -55,7 +55,7 @@ struct SettingsView: View {
         .listStyle(.insetGrouped)
         .themedBackground(theme)
         .navigationTitle(tr("tab_settings"))
-        .toolbar { MainHeaderToolbar() }
+        .toolbar { MainHeaderToolbar(model: model) }
         .appSearchable(model, includePlaylists: !offline)
         .refreshable {
             model.recheckConnection()

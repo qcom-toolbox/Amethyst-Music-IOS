@@ -85,7 +85,7 @@ struct TrackMenuItems: View {
 
     var body: some View {
         if showQueueActions {
-            Button { model.playNext(track) } label: { Label(tr("play_next"), systemImage: "text.line.first.and.arrowtriangle.forward") }
+            Button { model.playNext(track) } label: { Label(tr("play_next"), systemImage: SFSymbol.compat("text.line.first.and.arrowtriangle.forward", fallback: "text.insert")) }
             Button { model.addToQueue(track) } label: { Label(tr("add_to_queue"), systemImage: "text.badge.plus") }
         }
         if !model.offlineOnlyMode {
@@ -169,7 +169,7 @@ struct TrackRow: View {
             TrackMenuItems(track: track, showDownloadActions: showDownloadActions, onRemoveFromPlaylist: onRemoveFromPlaylist)
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button { model.playNext(track) } label: { Label(tr("play_next"), systemImage: "text.line.first.and.arrowtriangle.forward") }
+            Button { model.playNext(track) } label: { Label(tr("play_next"), systemImage: SFSymbol.compat("text.line.first.and.arrowtriangle.forward", fallback: "text.insert")) }
                 .tint(theme.accent)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {

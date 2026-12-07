@@ -14,7 +14,7 @@ struct MainTabView: View {
                     .tabItem { Label(tr("tab_home"), systemImage: "music.note") }
                     .tag(AppTab.home)
                 tabRoot(.library) { LibraryView() }
-                    .tabItem { Label(tr("tab_library"), systemImage: "music.note.square.stack") }
+                    .tabItem { Label(tr("tab_library"), systemImage: SFSymbol.compat("music.note.square.stack", fallback: "square.stack")) }
                     .tag(AppTab.library)
                 tabRoot(.playlists) { PlaylistsView() }
                     .tabItem { Label(tr("tab_playlists"), systemImage: "music.note.list") }
@@ -83,7 +83,7 @@ struct MainTabView: View {
 }
 
 /// Before iOS 26.1 (no tabViewBottomAccessory(isEnabled:)) the mini player sits just above the tab bar.
-private struct LegacyMiniPlayerInset: View {
+struct LegacyMiniPlayerInset: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.theme) private var theme
 
@@ -123,8 +123,12 @@ struct ToastView: View {
 
 /// The header row from MainScreen.kt: site name (or "Offline"), the Offline / Go Online chip,
 /// and the Library filter menu.
+///
+/// The model is passed in rather than read with @EnvironmentObject: on iOS 15, toolbar content
+/// doesn't receive the view's environment objects, and reading one crashed the app
+/// ("No ObservableObject of type AppModel found") as soon as the main screen appeared.
 struct MainHeaderToolbar: ToolbarContent {
-    @EnvironmentObject private var model: AppModel
+    @ObservedObject var model: AppModel
     var showFilter = false
 
     var body: some ToolbarContent {
@@ -143,7 +147,7 @@ struct MainHeaderToolbar: ToolbarContent {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                 }
-                if showFilter { FilterSortMenu() }
+                if showFilter { FilterSortMenu().environmentObject(model) }
             }
         }
     }
@@ -191,7 +195,8 @@ extension View {
     /// The shared search bar + scope chips used by every tab.
     @ViewBuilder
     func appSearchable(_ model: AppModel, includePlaylists: Bool = true) -> some View {
-        let query = Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 })
+        let field = model.searchField
+        let query = Binding(get: { field.text }, set: { field.text = $0 })
         let scope = Binding(get: { model.searchScope }, set: { model.searchScope = $0 })
         let scopes = SearchScope.allCases.filter { includePlaylists || $0 != .playlists }
         let base = searchable(text: query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: tr("search_placeholder"))
@@ -300,7 +305,7 @@ struct LibraryView: View {
                          refresh: { await model.refresh() })
             .overlay { if model.isLoading && model.tracks.isEmpty { ProgressView() } }
             .navigationTitle(model.siteName)
-            .toolbar { MainHeaderToolbar(showFilter: true) }
+            .toolbar { MainHeaderToolbar(model: model, showFilter: true) }
             .appSearchable(model)
     }
 }
@@ -318,7 +323,7 @@ struct OfflineView: View {
                              while model.isCheckingConnection { try? await sleep(seconds: Double(150) / 1000) }
                          })
             .navigationTitle(model.offlineOnlyMode ? tr("tab_offline") : model.siteName)
-            .toolbar { MainHeaderToolbar() }
+            .toolbar { MainHeaderToolbar(model: model) }
             .appSearchable(model, includePlaylists: false)
     }
 }

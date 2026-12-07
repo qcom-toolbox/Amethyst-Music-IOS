@@ -52,6 +52,13 @@ struct RouteDestination: View {
     let route: Route
 
     var body: some View {
+        page
+            // Pushed pages need the pre-iOS 26.1 mini player too, not just each tab's root.
+            .safeAreaInset(edge: .bottom) { LegacyMiniPlayerInset() }
+    }
+
+    @ViewBuilder
+    private var page: some View {
         switch route {
         case .artist(let name): ArtistView(name: name)
         case .album(let name): AlbumView(name: name)
@@ -276,5 +283,18 @@ struct ChipFlow<Content: View>: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: spacing, alignment: .leading)],
                       alignment: .leading, spacing: spacing) { content() }
         }
+    }
+}
+
+/// SF Symbols added after iOS 15 render as nothing there (the Library tab had no icon).
+/// Returns `name` when this OS has it, otherwise an older look-alike.
+enum SFSymbol {
+    private static var cache: [String: Bool] = [:]
+
+    static func compat(_ name: String, fallback: String) -> String {
+        if let known = cache[name] { return known ? name : fallback }
+        let exists = UIImage(systemName: name) != nil
+        cache[name] = exists
+        return exists ? name : fallback
     }
 }

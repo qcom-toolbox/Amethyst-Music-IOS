@@ -55,17 +55,21 @@ struct CoverImage: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(theme.border)
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Image(systemName: placeholder)
-                    .font(.title3)
-                    .foregroundStyle(theme.textMuted)
+        // The rectangle alone decides the size; the picture is an overlay so an aspect-filled
+        // image can never make the view bigger than its frame. In a ZStack it could on iOS 15:
+        // large covers widened the whole full-screen player and shifted playlist mosaics.
+        Rectangle()
+            .fill(theme.border)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: placeholder)
+                        .font(.title3)
+                        .foregroundStyle(theme.textMuted)
+                }
             }
-        }
-        .clipped()
+            .clipped()
         .task(id: url) {
             guard let url else { image = nil; return }
             if let c = ImageLoader.shared.cached(url) { image = c; return }

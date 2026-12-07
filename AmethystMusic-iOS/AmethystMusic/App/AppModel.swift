@@ -42,26 +42,42 @@ final class AppModel: ObservableObject {
     @Published var isLoading = false
     @Published var error: String?
 
-    @Published var tracks: [Track] = []
-    @Published var offlineTracks: [Track] = []
-    @Published var playlists: [Playlist] = []
+    @Published var tracks: [Track] = [] { didSet { resultsVersion &+= 1; libraryVersion &+= 1 } }
+    @Published var offlineTracks: [Track] = [] { didSet { resultsVersion &+= 1; libraryVersion &+= 1 } }
+    @Published var playlists: [Playlist] = [] { didSet { resultsVersion &+= 1 } }
     @Published var allGenres: [String] = []
     @Published var homeRecommended: [Track] = []
     @Published var homePopular: [Track] = []
     @Published var homeHiddenGems: [Track] = []
     @Published var listenHistory: [Track] = []
 
-    @Published var selectedGenres: Set<String> = []
-    @Published var ignoredGenres: Set<String>
-    @Published var sortOrder: SortOrder = .popularity
+    @Published var selectedGenres: Set<String> = [] { didSet { resultsVersion &+= 1 } }
+    @Published var ignoredGenres: Set<String> { didSet { resultsVersion &+= 1; libraryVersion &+= 1 } }
+    @Published var sortOrder: SortOrder = .popularity { didSet { resultsVersion &+= 1 } }
+    /// The query the result lists use. Typing goes to `searchField` and reaches this after a
+    /// short pause, so a keystroke doesn't redraw every screen and re-filter the library (that
+    /// made typing crawl on older phones like the iPhone 6S).
     @Published var searchQuery = "" {
-        didSet { if searchQuery.trimmingCharacters(in: .whitespaces).isEmpty { searchScope = .all } }
+        didSet {
+            resultsVersion &+= 1
+            if searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+                searchScope = .all
+                if !searchField.text.isEmpty { searchField.text = "" } // cleared from code (tab re-tap)
+            }
+        }
     }
-    @Published var searchScope: SearchScope = .all
+    let searchField = SearchFieldState()
+    private var searchDebounce: DispatchWorkItem?
+    /// Bumped whenever an input of the filtered lists changes; cached results carry the version.
+    private var resultsVersion = 0
+    /// Bumped only when the track lists themselves change (not the query): for the artist index.
+    private var libraryVersion = 0
+    private var resultsCache: [String: (version: Int, value: Any)] = [:]
+    @Published var searchScope: SearchScope = .all { didSet { resultsVersion &+= 1 } }
     @Published var selectedTab: AppTab = .home
     @Published var paths: [AppTab: [Route]] = [:]
 
-    @Published var language: String
+    @Published var language: String { didSet { resultsVersion &+= 1; libraryVersion &+= 1 } }
     @Published var backgroundColor: UInt32
     @Published var useHarmony: Bool
     @Published var dynamicThemeEnabled: Bool
@@ -146,6 +162,7 @@ final class AppModel: ObservableObject {
         refreshOfflineState()
         observeNetwork()
         observeTrackChanges()
+        searchField.owner = self
     }
 
     // MARK: Theme
@@ -260,6 +277,32 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Search typing
+
+    /// Called on every keystroke: clearing applies at once, anything else after typing pauses.
+    fileprivate func searchFieldChanged(_ text: String) {
+        searchDebounce?.cancel()
+        if text.trimmingCharacters(in: .whitespaces).isEmpty {
+            if searchQuery != text { searchQuery = text }
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.searchQuery != text else { return }
+            self.searchQuery = text
+        }
+        searchDebounce = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    /// Computes a derived list once per change of its inputs instead of on every view update.
+    private func cached<T>(_ key: String, version: Int? = nil, _ compute: () -> T) -> T {
+        let v = version ?? resultsVersion
+        if let hit = resultsCache[key], hit.version == v, let value = hit.value as? T { return value }
+        let value = compute()
+        resultsCache[key] = (v, value)
+        return value
+    }
+
     // MARK: Helpers
 
     var currentLangCode: String { L10n.effectiveCode }
@@ -307,8 +350,8 @@ final class AppModel: ObservableObject {
         return sorted(list)
     }
 
-    var filteredTracks: [Track] { filtered(tracks, searchRequest) }
-    var filteredOfflineTracks: [Track] { filtered(offlineTracks, offlineSearchRequest) }
+    var filteredTracks: [Track] { cached("tracks") { filtered(tracks, searchRequest) } }
+    var filteredOfflineTracks: [Track] { cached("offlineTracks") { filtered(offlineTracks, offlineSearchRequest) } }
 
     private func matchingAlbums(_ list: [Track], _ r: SearchRequest) -> [AlbumSummary] {
         guard !r.query.isEmpty, r.scope == .all || r.scope == .albums else { return [] }
@@ -318,21 +361,34 @@ final class AppModel: ObservableObject {
             .sorted { $0.name.lowercased() < $1.name.lowercased() }
     }
 
-    private func matchingArtists(_ list: [Track], _ r: SearchRequest) -> [ArtistSummary] {
-        guard !r.query.isEmpty, r.scope == .all || r.scope == .artists else { return [] }
-        let lang = currentLangCode
+    private struct ArtistIndex {
         var byKey: [String: [Track]] = [:]
         var order: [String] = []
         var nameCounts: [String: [String: Int]] = [:]
-        for t in list {
-            for name in ArtistUtils.splitArtistNames(ArtistUtils.fixEntities(t.artist, lang: lang)) {
-                let key = name.lowercased()
-                if byKey[key] == nil { order.append(key) }
-                byKey[key, default: []].append(t)
-                nameCounts[key, default: [:]][name, default: 0] += 1
+    }
+
+    /// Splitting every artist field (regex) is the expensive part: done once per library change.
+    private func artistIndex(_ list: [Track], cacheKey: String) -> ArtistIndex {
+        cached(cacheKey, version: libraryVersion) {
+            let lang = currentLangCode
+            var idx = ArtistIndex()
+            for t in list {
+                for name in ArtistUtils.splitArtistNames(ArtistUtils.fixEntities(t.artist, lang: lang)) {
+                    let key = name.lowercased()
+                    if idx.byKey[key] == nil { idx.order.append(key) }
+                    idx.byKey[key, default: []].append(t)
+                    idx.nameCounts[key, default: [:]][name, default: 0] += 1
+                }
             }
+            return idx
         }
-        return order.filter { SearchText.matches($0, r.query) }
+    }
+
+    private func matchingArtists(_ list: [Track], _ r: SearchRequest, cacheKey: String) -> [ArtistSummary] {
+        guard !r.query.isEmpty, r.scope == .all || r.scope == .artists else { return [] }
+        let index = artistIndex(list, cacheKey: cacheKey)
+        let byKey = index.byKey, nameCounts = index.nameCounts
+        return index.order.filter { SearchText.matches($0, r.query) }
             .map { key in
                 let ts = byKey[key]!
                 let display = nameCounts[key]!.max { $0.value < $1.value }!.key
@@ -341,15 +397,21 @@ final class AppModel: ObservableObject {
             .sorted { $0.name.lowercased() < $1.name.lowercased() }
     }
 
-    var filteredAlbums: [AlbumSummary] { matchingAlbums(withoutIgnored(tracks), searchRequest) }
-    var filteredOfflineAlbums: [AlbumSummary] { matchingAlbums(withoutIgnored(offlineTracks), offlineSearchRequest) }
-    var filteredArtists: [ArtistSummary] { matchingArtists(withoutIgnored(tracks), searchRequest) }
-    var filteredOfflineArtists: [ArtistSummary] { matchingArtists(withoutIgnored(offlineTracks), offlineSearchRequest) }
+    var filteredAlbums: [AlbumSummary] { cached("albums") { matchingAlbums(withoutIgnored(tracks), searchRequest) } }
+    var filteredOfflineAlbums: [AlbumSummary] { cached("offlineAlbums") { matchingAlbums(withoutIgnored(offlineTracks), offlineSearchRequest) } }
+    var filteredArtists: [ArtistSummary] {
+        cached("artists") { matchingArtists(withoutIgnored(tracks), searchRequest, cacheKey: "artistIndex") }
+    }
+    var filteredOfflineArtists: [ArtistSummary] {
+        cached("offlineArtists") { matchingArtists(withoutIgnored(offlineTracks), offlineSearchRequest, cacheKey: "offlineArtistIndex") }
+    }
 
     var filteredPlaylists: [Playlist] {
-        let r = searchRequest
-        guard !r.query.isEmpty, r.scope == .all || r.scope == .playlists else { return [] }
-        return playlists.filter { SearchText.matches($0.name, r.query) || SearchText.matches($0.creatorName, r.query) }
+        cached("playlists") {
+            let r = searchRequest
+            guard !r.query.isEmpty, r.scope == .all || r.scope == .playlists else { return [] }
+            return playlists.filter { SearchText.matches($0.name, r.query) || SearchText.matches($0.creatorName, r.query) }
+        }
     }
 
     /// Genres offered by the Library filter (ignored ones left out).
@@ -1102,4 +1164,14 @@ extension AppTheme {
         t.onAccent = ThemeUtils.readableOn(accent).color
         return t
     }
+}
+
+/// Live text of the search bar, kept out of AppModel's published state so typing only redraws
+/// the search field itself; AppModel picks it up (debounced) as `searchQuery`.
+@MainActor
+final class SearchFieldState: ObservableObject {
+    @Published var text = "" {
+        didSet { if text != oldValue { owner?.searchFieldChanged(text) } }
+    }
+    fileprivate weak var owner: AppModel?
 }

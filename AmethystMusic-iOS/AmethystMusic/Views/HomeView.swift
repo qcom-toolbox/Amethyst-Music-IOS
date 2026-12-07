@@ -25,8 +25,8 @@ struct HomeView: View {
         }
         .navigationTitle(model.siteName)
         .toolbar {
-            MainHeaderToolbar()
-            ToolbarItem(placement: .primaryAction) { FilterSortMenu() }
+            MainHeaderToolbar(model: model)
+            ToolbarItem(placement: .primaryAction) { FilterSortMenu().environmentObject(model) }
         }
         .appSearchable(model)
     }
@@ -146,7 +146,7 @@ struct PlaylistsView: View {
         }
         .navigationTitle(model.siteName)
         .toolbar {
-            MainHeaderToolbar()
+            MainHeaderToolbar(model: model)
             ToolbarItem(placement: .primaryAction) {
                 Button { showCreate = true } label: { Image(systemName: "plus") }
                     .accessibilityLabel(tr("create_playlist"))
