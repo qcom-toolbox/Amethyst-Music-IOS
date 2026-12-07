@@ -5,8 +5,9 @@ import SwiftUI
 /// Renders a (possibly multi-artist) field with each name individually tappable, joined by the
 /// UI language's word for "and". Taps arrive as `amethyst-artist://` links and are routed to the
 /// artist page by the `.handlesArtistLinks()` modifier installed at the root.
-struct ArtistNameText: View {
-    @EnvironmentObject private var model: AppModel
+struct ArtistNameText: View, Equatable {
+    // No @EnvironmentObject: one per list row used to re-render on every app-state change.
+    // A language change rebuilds the whole UI anyway (RootView's .id(model.language)).
     @Environment(\.theme) private var theme
     let artist: String
     var suffix: String? = nil
@@ -14,8 +15,12 @@ struct ArtistNameText: View {
     var font: Font = .subheadline
     var enabled: Bool = true
 
+    static func == (a: Self, b: Self) -> Bool {
+        a.artist == b.artist && a.suffix == b.suffix && a.color == b.color && a.enabled == b.enabled
+    }
+
     var body: some View {
-        let lang = model.currentLangCode
+        let lang = L10n.effectiveCode
         let names = ArtistUtils.splitArtistNames(ArtistUtils.fixEntities(artist, lang: lang))
         var text = AttributedString()
         for (i, name) in names.enumerated() {
@@ -121,11 +126,72 @@ struct TrackRow: View {
     var body: some View {
         let isCurrent = model.player.currentTrack?.id == track.id
         let downloading = model.downloadingIds.contains(track.id)
-        let downloaded = model.downloadedIds.contains(track.id)
+        HStack(spacing: 14) {
+            // Everything drawn for the row lives in an Equatable view built from plain values,
+            // so the row only redraws when its own state changes (not on every app update).
+            // Play is a real (plain-style) button over the song info only, next to the ⋯ Menu.
+            // As an onTapGesture on the row, iOS 15 let it win over the Menu: tapping ⋯ played
+            // the song (and sometimes didn't open the menu at all).
+            Button(action: onTap) {
+                TrackRowLabel(track: track, coverUrl: model.coverUrl(track), isCurrent: isCurrent,
+                              isPlaying: isCurrent && model.player.isPlaying, downloading: downloading,
+                              downloaded: model.downloadedIds.contains(track.id),
+                              progress: downloading ? model.downloadProgress[track.id] : nil,
+                              artistLinks: artistLinks, theme: theme)
+                    .equatable()
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                TrackMenuItems(track: track, showDownloadActions: showDownloadActions, onRemoveFromPlaylist: onRemoveFromPlaylist)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(theme.textMuted)
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .contextMenu {
+            TrackMenuItems(track: track, showDownloadActions: showDownloadActions, onRemoveFromPlaylist: onRemoveFromPlaylist)
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button { model.playNext(track) } label: { Label(tr("play_next"), systemImage: SFSymbol.compat("text.line.first.and.arrowtriangle.forward", fallback: "text.insert")) }
+                .tint(theme.accent)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button { model.addToQueue(track) } label: { Label(tr("add_to_queue"), systemImage: "text.badge.plus") }
+                .tint(.indigo)
+        }
+        .listRowBackground(isCurrent ? theme.panel.opacity(0.5) : Color.clear)
+    }
+}
+
+private struct TrackRowLabel: View, Equatable {
+    let track: Track
+    let coverUrl: URL?
+    let isCurrent: Bool
+    let isPlaying: Bool
+    let downloading: Bool
+    let downloaded: Bool
+    let progress: Double?
+    let artistLinks: Bool
+    let theme: AppTheme
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.track.id == b.track.id && a.track.title == b.track.title && a.track.artist == b.track.artist
+            && a.track.genre == b.track.genre && a.coverUrl == b.coverUrl && a.isCurrent == b.isCurrent
+            && a.isPlaying == b.isPlaying && a.downloading == b.downloading && a.downloaded == b.downloaded
+            && a.progress == b.progress && a.artistLinks == b.artistLinks && a.theme == b.theme
+    }
+
+    var body: some View {
         HStack(spacing: 14) {
             ZStack {
-                CoverImage(url: model.coverUrl(track))
-                if isCurrent && model.player.isPlaying {
+                CoverImage(url: coverUrl)
+                if isPlaying {
                     Color.black.opacity(0.4)
                     PlayingVisualizer()
                 }
@@ -139,8 +205,8 @@ struct TrackRow: View {
                     .foregroundStyle(isCurrent ? theme.accent : theme.text)
                     .lineLimit(1)
                 ArtistNameText(artist: track.artist, suffix: " • \(track.genre)", font: .footnote, enabled: artistLinks)
-                if downloading, let p = model.downloadProgress[track.id] {
-                    ProgressView(value: p).tint(theme.accent).padding(.top, 4)
+                if downloading, let progress {
+                    ProgressView(value: progress).tint(theme.accent).padding(.top, 4)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -152,31 +218,7 @@ struct TrackRow: View {
                     .font(.title3)
                     .foregroundStyle(theme.accent)
             }
-
-            Menu {
-                TrackMenuItems(track: track, showDownloadActions: showDownloadActions, onRemoveFromPlaylist: onRemoveFromPlaylist)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(theme.textMuted)
-                    .frame(width: 36, height: 44)
-                    .contentShape(Rectangle())
-            }
         }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-        .contextMenu {
-            TrackMenuItems(track: track, showDownloadActions: showDownloadActions, onRemoveFromPlaylist: onRemoveFromPlaylist)
-        }
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button { model.playNext(track) } label: { Label(tr("play_next"), systemImage: SFSymbol.compat("text.line.first.and.arrowtriangle.forward", fallback: "text.insert")) }
-                .tint(theme.accent)
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button { model.addToQueue(track) } label: { Label(tr("add_to_queue"), systemImage: "text.badge.plus") }
-                .tint(.indigo)
-        }
-        .listRowBackground(isCurrent ? theme.panel.opacity(0.5) : Color.clear)
     }
 }
 
@@ -396,12 +438,8 @@ struct BlurredHero<Center: View>: View {
             .padding(.top, 28)
             .padding(.bottom, 24)
             .background {
-                ZStack {
-                    CoverImage(url: backdrop)
-                        .blur(radius: 40)
-                        .scaleEffect(1.3)
-                    Color.black.opacity(0.5)
-                }
+                BlurredCoverImage(url: backdrop)
+                    .overlay(Color.black.opacity(0.5))
             }
             .clipped()
     }

@@ -130,6 +130,29 @@ struct SettingsView: View {
             .listRowBackground(row)
         }
 
+        if matches([tr("lyrics"), tr("lyrics_blur_background"), tr("lyrics_blur_background_hint"), tr("lyrics_alignment")]) {
+            Section(tr("lyrics")) {
+                Toggle(isOn: Binding(get: { model.lyricsBlurBackground }, set: { model.setLyricsBlurBackground($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr("lyrics_blur_background"))
+                        Text(tr("lyrics_blur_background_hint")).font(.caption).foregroundStyle(theme.textMuted)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(tr("lyrics_alignment"))
+                    Picker(tr("lyrics_alignment"), selection: Binding(get: { model.lyricsAlignment }, set: { model.setLyricsAlignment($0) })) {
+                        Image(systemName: "text.alignleft").accessibilityLabel(tr("align_left")).tag(0)
+                        Image(systemName: "text.aligncenter").accessibilityLabel(tr("align_center")).tag(1)
+                        Image(systemName: "text.alignright").accessibilityLabel(tr("align_right")).tag(2)
+                        Image(systemName: "text.justify").accessibilityLabel(tr("align_justify")).tag(3)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+            }
+            .listRowBackground(row)
+        }
+
         if matches([tr("audio"), tr("equalizer"), tr("default_playback_speed"), tr("default_playback_speed_description")]) {
             Section(tr("audio")) {
                 RouteRow(route: .equalizer) { Label(tr("equalizer"), systemImage: "slider.vertical.3") }

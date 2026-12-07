@@ -76,7 +76,7 @@ struct AlbumView: View {
                 CoverImage(url: cover, placeholder: "square.stack")
                     .frame(width: 120, height: 120)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .shadow(radius: 12)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.3)).shadow(radius: 12))
                 Text(name).font(.title.weight(.heavy)).foregroundStyle(.white).multilineTextAlignment(.center)
                 if let artist = mostRecent?.artist {
                     ArtistNameText(artist: artist, color: .white.opacity(0.9), font: .subheadline, enabled: model.artistLinksEnabled)
@@ -132,7 +132,7 @@ struct PlaylistDetailView: View {
                 PlaylistMosaic(covers: model.playlistCovers(playlist))
                     .frame(width: 120, height: 120)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .shadow(radius: 12)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.3)).shadow(radius: 12))
                 Button {
                     guard editing else { return }
                     newName = playlist.name

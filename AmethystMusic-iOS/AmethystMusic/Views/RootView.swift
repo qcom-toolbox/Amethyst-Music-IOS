@@ -8,9 +8,10 @@ struct RootView: View {
         let theme = model.theme
         Group {
             switch model.screen {
-            case .setup: ServerSetupView()
-            case .login: LoginView()
-            case .main: MainTabView()
+            case .launching: LaunchView().transition(.opacity)
+            case .setup: ServerSetupView().transition(.opacity)
+            case .login: LoginView().transition(.opacity)
+            case .main: MainTabView().transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
         }
         .id(model.language) // re-render every string when the in-app language changes
@@ -20,6 +21,53 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.25), value: model.screen)
         .onValueChange(of: scenePhase) { phase in
             model.setAppInForeground(phase == .active)
+        }
+    }
+}
+
+// MARK: - Launch (automatic sign-in)
+
+/// Shown while saved credentials sign in: the site name over the theme background with a
+/// gently breathing logo, then a crossfade into the app (or to the login form if it fails).
+struct LaunchView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.theme) private var theme
+    @State private var breathe = false
+    @State private var showHint = false
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [theme.gradientTop, theme.background], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(systemName: "music.note.house.fill")
+                    .font(.system(size: 64, weight: .semibold))
+                    .foregroundStyle(theme.accent)
+                    .scaleEffect(breathe ? 1.0 : 0.92)
+                    .opacity(breathe ? 1 : 0.75)
+                    .animation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: breathe)
+                VStack(spacing: 4) {
+                    Text(model.siteName.isEmpty ? tr("app_name") : model.siteName)
+                        .font(.title.weight(.heavy))
+                        .foregroundStyle(theme.text)
+                    Text(model.serverUrl)
+                        .font(.footnote)
+                        .foregroundStyle(theme.textMuted)
+                        .lineLimit(1)
+                }
+                // Only mention signing in if it takes a moment; a fast login just fades through.
+                HStack(spacing: 8) {
+                    ProgressView().tint(theme.textMuted)
+                    Text(tr("auto_login")).font(.footnote).foregroundStyle(theme.textMuted)
+                }
+                .opacity(showHint ? 1 : 0)
+                .animation(.easeIn(duration: 0.3), value: showHint)
+            }
+            .padding(32)
+        }
+        .onAppear {
+            breathe = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { showHint = true }
         }
     }
 }

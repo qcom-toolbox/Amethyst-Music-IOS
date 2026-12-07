@@ -77,8 +77,33 @@ struct MainTabView: View {
     private func tabRoot<Content: View>(_ tab: AppTab, @ViewBuilder content: @escaping () -> Content) -> some View {
         RouteStack(path: model.path(tab)) {
             content()
+                .modifier(TabSwitchFade(tab: tab, selected: model.selectedTab))
                 .safeAreaInset(edge: .bottom) { LegacyMiniPlayerInset() }
         }
+    }
+}
+
+/// The native tab bar switches tabs with no animation. This fades a tab's content in (with a
+/// small lift) whenever that tab becomes selected. Only opacity/offset are animated, which is
+/// cheap even on old iPhones, and going back within a tab doesn't trigger it.
+private struct TabSwitchFade: ViewModifier {
+    let tab: AppTab
+    let selected: AppTab
+    @State private var shown = true
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 10)
+            .onValueChange(of: selected) { newTab in
+                guard newTab == tab else { return }
+                var noAnimation = Transaction()
+                noAnimation.disablesAnimations = true
+                withTransaction(noAnimation) { shown = false }
+                DispatchQueue.main.async {
+                    withAnimation(.easeOut(duration: 0.22)) { shown = true }
+                }
+            }
     }
 }
 
@@ -88,12 +113,20 @@ struct LegacyMiniPlayerInset: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        if #unavailable(iOS 26.1), model.player.currentTrack != nil {
-            VStack(spacing: 0) {
-                Divider()
-                MiniPlayerBar().padding(.vertical, 2)
+        let visible = model.player.currentTrack != nil
+        if #unavailable(iOS 26.1) {
+            // Slides up when the first song starts instead of appearing abruptly.
+            Group {
+                if visible {
+                    VStack(spacing: 0) {
+                        Divider()
+                        MiniPlayerBar().padding(.vertical, 2)
+                    }
+                    .background(.bar)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
-            .background(.bar)
+            .animation(.easeOut(duration: 0.25), value: visible)
         }
     }
 }

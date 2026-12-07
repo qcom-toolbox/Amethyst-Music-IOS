@@ -46,6 +46,16 @@ final class Preferences {
         get { d.bool(forKey: "dynamic_theme_full_player_only") }
         set { d.set(newValue, forKey: "dynamic_theme_full_player_only") }
     }
+    /// Blurred album-cover background behind the full-screen lyrics (on by default).
+    var lyricsBlurBackground: Bool {
+        get { d.object(forKey: "lyrics_blur_background") as? Bool ?? true }
+        set { d.set(newValue, forKey: "lyrics_blur_background") }
+    }
+    /// 0 left, 1 centre (default, like Android), 2 right, 3 justified.
+    var lyricsAlignment: Int {
+        get { d.object(forKey: "lyrics_alignment") as? Int ?? 1 }
+        set { d.set(newValue, forKey: "lyrics_alignment") }
+    }
     var dynamicFallbackColor: UInt32 {
         get { (d.object(forKey: "dynamic_fallback_color") as? NSNumber)?.uint32Value ?? 0xFF0F0C1D }
         set { d.set(NSNumber(value: newValue), forKey: "dynamic_fallback_color") }

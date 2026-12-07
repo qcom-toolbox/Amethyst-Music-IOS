@@ -197,3 +197,10 @@
 "ignored_genres_hint" = "Las canciones de estos géneros no aparecen en el inicio, la búsqueda ni las colas generadas automáticamente. Puedes seguir reproduciéndolas desde un álbum, un artista o una lista.";
 "ignored_genres_none_available" = "Aún no se han cargado géneros.";
 "ignored_genres_clear" = "Borrar todo";
+"lyrics_blur_background" = "Portada desenfocada tras la letra";
+"lyrics_blur_background_hint" = "La letra a pantalla completa muestra la portada desenfocada";
+"lyrics_alignment" = "Alineación de la letra";
+"align_left" = "Izquierda";
+"align_center" = "Centro";
+"align_right" = "Derecha";
+"align_justify" = "Justificado";

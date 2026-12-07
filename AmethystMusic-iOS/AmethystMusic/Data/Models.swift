@@ -177,6 +177,8 @@ enum SearchScope: String, CaseIterable, Hashable {
 }
 
 enum AppScreen {
+    /// Saved credentials are being used to sign in: a launch screen instead of the login form.
+    case launching
     case setup, login, main
 }
 

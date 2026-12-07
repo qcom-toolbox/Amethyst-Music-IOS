@@ -1,5 +1,6 @@
 import AVKit
 import SwiftUI
+import CoreImage
 
 /// Port of `FullPlayerScreen.kt`: artwork, title/artist, seek bar, shuffle/prev/play/next/loop,
 /// lyrics toggle, more menu (playback speed + add to playlist), Up Next queue. AirPlay's route
@@ -98,7 +99,10 @@ struct FullPlayerView: View {
             CoverImage(url: model.coverUrl(track))
                 .aspectRatio(1, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
+                // Shadow cast by a plain shape behind the cover: much cheaper than shadowing
+                // the image itself, which re-renders the blur from the picture's pixels.
+                .background(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(Color.black.opacity(0.4)).shadow(color: .black.opacity(0.4), radius: 24, y: 12))
                 .scaleEffect(player.isPlaying ? 1 : 0.88)
                 .animation(.spring(response: 0.45, dampingFraction: 0.7), value: player.isPlaying)
                 .padding(.horizontal, 28)
@@ -206,55 +210,101 @@ struct TransportControls: View {
 }
 
 /// Port of `LrcGuiOverlay`: synced lyrics that follow playback (tap a line to seek), or the
-/// plain text when there are no timestamps.
+/// plain text when there are no timestamps. Like Android, it sits on a blurred copy of the
+/// cover under a dark gradient, with white text and the current line in the cover's accent.
 struct LyricsView: View {
     @EnvironmentObject private var model: AppModel
     let track: Track
-    let theme: AppTheme
+    let baseTheme: AppTheme
+
+    init(track: Track, theme: AppTheme) {
+        self.track = track
+        self.baseTheme = theme
+    }
+
+    /// White text over the darkened cover; the accent is lightened until it reads on black.
+    /// With the blur turned off in Settings, the player's own colours are used as they are.
+    private var theme: AppTheme {
+        guard model.lyricsBlurBackground else { return baseTheme }
+        var t = baseTheme
+        let dark = RGB(r: 0.08, g: 0.08, b: 0.08)
+        let (h, sat, startL) = baseTheme.accentRGB.hsl
+        var l = startL
+        var accent = baseTheme.accentRGB
+        while RGB.contrast(accent, dark) < 7, l < 0.9 {
+            l += 0.03
+            accent = RGB.fromHSL(h, sat, l)
+        }
+        t.accent = accent.color
+        t.accentRGB = accent
+        t.onAccent = ThemeUtils.readableOn(accent).color
+        t.text = .white
+        t.textMuted = Color.white.opacity(0.7)
+        return t
+    }
 
     var body: some View {
-        ClockObserver(clock: model.player.clock) { content }
+        ZStack {
+            // The background is attached with .background so it can never change the layout
+            // of the lyrics and buttons (as a ZStack sibling, a wide blurred cover widened the
+            // whole screen on iOS 15 and pushed the exit button off the edge).
+            ClockObserver(clock: model.player.clock) { content }
+                .background {
+                    if model.lyricsBlurBackground {
+                        BlurredCoverBackground(url: model.coverUrl(track))
+                            .transition(.opacity)
+                    }
+                }
+        }
     }
 
     private var content: some View {
         let player = model.player
         return         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                CoverImage(url: model.coverUrl(track))
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).font(.headline).foregroundStyle(theme.text).lineLimit(1)
-                    Text(track.artist).font(.subheadline).foregroundStyle(theme.accent).lineLimit(1)
-                }
-                Spacer()
+            // Android's LRC header: exit on the left, centred title/artist, "LRC" badge on the right.
+            HStack(spacing: 8) {
                 Button { model.toggleLyrics() } label: {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left").font(.title3).foregroundStyle(theme.text)
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.title3.weight(.semibold)).foregroundStyle(theme.text)
+                        .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(tr("exit_fullscreen"))
+                VStack(spacing: 2) {
+                    Text(track.title).font(.system(size: 16, weight: .bold)).foregroundStyle(theme.text).lineLimit(1)
+                    Text(track.artist).font(.system(size: 13)).foregroundStyle(theme.text.opacity(0.7)).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+                Text("LRC")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(theme.onAccent)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(theme.accent.opacity(0.85), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(width: 44)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
 
             Group {
                 if model.isLoadingLyrics {
                     VStack(spacing: 8) {
-                        ProgressView()
+                        ProgressView().tint(theme.accent)
                         Text(tr("loading_lyrics")).foregroundStyle(theme.textMuted)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if !model.parsedLyrics.isEmpty {
                     let lines = model.parsedLyrics
                     let current = max(0, (lines.lastIndex { $0.timeMs <= player.positionMs }) ?? 0)
-                    SyncedLyricsList(lines: lines, current: current, theme: theme) { player.seek(to: $0) }
+                    SyncedLyricsList(lines: lines, current: current, theme: theme,
+                                     alignment: LyricsAlignment(rawValue: model.lyricsAlignment) ?? .center) { player.seek(to: $0) }
                         .equatable()
                 } else {
-                    ScrollView {
-                        Text(model.lyrics ?? tr("no_lyrics"))
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(theme.text)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(24)
+                    GeometryReader { geo in
+                        ScrollView {
+                            LyricText(text: model.lyrics ?? tr("no_lyrics"), size: 20, weight: .medium, lineSpacing: 8,
+                                      color: theme.text, alignment: LyricsAlignment(rawValue: model.lyricsAlignment) ?? .center,
+                                      width: max(geo.size.width - 48, 1))
+                                .padding(24)
+                        }
                     }
                 }
             }
@@ -265,6 +315,7 @@ struct LyricsView: View {
             VStack(spacing: 2) {
                 Slider(value: Binding(get: { Double(player.positionMs) }, set: { player.seek(to: Int($0)) }),
                        in: 0...max(Double(player.durationMs), 1))
+                    .tint(theme.accent)
                 HStack {
                     Text(formatTime(player.positionMs))
                     Spacer()
@@ -351,40 +402,151 @@ private struct SyncedLyricsList: View, Equatable {
     let lines: [LyricLine]
     let current: Int
     let theme: AppTheme
+    let alignment: LyricsAlignment
     let seek: (Int) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
         a.current == b.current && a.lines.count == b.lines.count && a.lines.first?.timeMs == b.lines.first?.timeMs
-            && a.theme == b.theme
+            && a.theme == b.theme && a.alignment == b.alignment
     }
 
-    private static let anchor = UnitPoint(x: 0, y: 0.3)
-
     var body: some View {
+        // scrollTo also scrolls sideways on iOS 15, to line the row up with the anchor's x. Every
+        // row is exactly as wide as the scroll view (padding inside the row), so there is
+        // nothing to shift; before, text sat offset to the left until the list was touched.
+        let anchor = UnitPoint(x: 0.5, y: 0.3)
         GeometryReader { geo in
             ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                ScrollView(.vertical) {
+                    VStack(spacing: 20) {
                         ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                            Text(line.text.isEmpty ? "♪" : line.text)
-                                .font(.title2.weight(.bold))
-                                .foregroundStyle(i == current ? theme.text : theme.textMuted.opacity(i < current ? 0.5 : 0.8))
-                                .scaleEffect(i == current ? 1.0 : 0.96, anchor: .leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            let isCurrent = i == current
+                            LyricText(text: line.text.isEmpty ? "♪" : line.text,
+                                      size: isCurrent ? 24 : 18, weight: isCurrent ? .heavy : .regular,
+                                      lineSpacing: isCurrent ? 6 : 4,
+                                      color: isCurrent ? theme.accent : theme.text, alignment: alignment,
+                                      width: max(geo.size.width - 48, 1))
+                                .opacity(isCurrent ? 1 : 0.45)
+                                .padding(.horizontal, 24)
+                                .frame(width: geo.size.width)
+                                .contentShape(Rectangle())
                                 .id(i)
                                 .onTapGesture { seek(line.timeMs) }
                         }
                     }
-                    .padding(.horizontal, 24)
+                    .frame(width: geo.size.width)
                     .padding(.top, 32)
                     .padding(.bottom, geo.size.height * 0.7)
                 }
                 .hideScrollIndicators()
                 .onValueChange(of: current) { idx in
-                    withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(idx, anchor: Self.anchor) }
+                    withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(idx, anchor: anchor) }
                 }
-                .onAppear { proxy.scrollTo(current, anchor: Self.anchor) }
+                .onAppear { proxy.scrollTo(current, anchor: anchor) }
             }
+        }
+    }
+}
+
+/// Lyrics alignment picked in Settings.
+enum LyricsAlignment: Int {
+    case left = 0, center, right, justified
+}
+
+/// One block of lyric text with the chosen alignment. SwiftUI's Text can't justify on iOS 15,
+/// so justified text is drawn by a UILabel whose height is measured up front (a plain
+/// UIViewRepresentable label doesn't size itself reliably inside a ScrollView there).
+private struct LyricText: View {
+    let text: String
+    let size: CGFloat
+    let weight: Font.Weight
+    let lineSpacing: CGFloat
+    let color: Color
+    let alignment: LyricsAlignment
+    let width: CGFloat
+
+    var body: some View {
+        if alignment == .justified {
+            let attributed = JustifiedLabel.attributed(text, size: size, weight: weight, lineSpacing: lineSpacing)
+            JustifiedLabel(attributed: attributed, color: UIColor(color))
+                .frame(width: width, height: JustifiedLabel.height(of: attributed, width: width))
+        } else {
+            Text(text)
+                .font(.system(size: size, weight: weight))
+                .lineSpacing(lineSpacing)
+                .multilineTextAlignment(alignment == .center ? .center : (alignment == .right ? .trailing : .leading))
+                .foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
+                // A fixed width (not maxWidth: .infinity) so a line always wraps to the screen.
+                .frame(width: width,
+                       alignment: alignment == .center ? .center : (alignment == .right ? .trailing : .leading))
+        }
+    }
+}
+
+private struct JustifiedLabel: UIViewRepresentable {
+    let attributed: NSAttributedString
+    let color: UIColor
+
+    static func attributed(_ text: String, size: CGFloat, weight: Font.Weight, lineSpacing: CGFloat) -> NSAttributedString {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .justified
+        style.lineSpacing = lineSpacing
+        let uiWeight: UIFont.Weight = weight == .heavy ? .heavy : (weight == .medium ? .medium : (weight == .bold ? .bold : .regular))
+        return NSAttributedString(string: text, attributes: [
+            .font: UIFont.systemFont(ofSize: size, weight: uiWeight),
+            .paragraphStyle: style,
+        ])
+    }
+
+    static func height(of text: NSAttributedString, width: CGFloat) -> CGFloat {
+        ceil(text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                               options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height) + 1
+    }
+
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+        let text = NSMutableAttributedString(attributedString: attributed)
+        text.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: text.length))
+        label.attributedText = text
+    }
+}
+
+/// Full-screen blurred cover under a dark gradient (Android's `blur(50.dp)` + overlay). The blur
+/// is rendered once per cover from a small copy with Core Image, so nothing is blurred live
+/// while the lyrics scroll; that would be far too slow on older iPhones.
+private struct BlurredCoverBackground: View {
+    let url: URL?
+    @State private var blurred: UIImage?
+
+    var body: some View {
+        // Sized by the black rectangle only; the aspect-filled cover is an overlay that's clipped.
+        Color.black
+            .overlay {
+                if let blurred {
+                    Image(uiImage: blurred).resizable().scaledToFill()
+                        .transition(.opacity)
+                }
+            }
+            .overlay {
+                LinearGradient(colors: [Color.black.opacity(0.65), Color.black.opacity(0.45), Color.black.opacity(0.85)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .clipped()
+            .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .task(id: url) {
+            guard let url else { blurred = nil; return }
+            if let hit = CoverBlur.cached(url) { blurred = hit; return }
+            let result = await CoverBlur.image(for: url)
+            withAnimation(.easeInOut(duration: 0.4)) { blurred = result }
         }
     }
 }

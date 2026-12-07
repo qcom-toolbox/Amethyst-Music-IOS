@@ -197,3 +197,10 @@
 "ignored_genres_hint" = "Les morceaux de ces genres n'apparaissent plus dans l'accueil, la recherche ni les files générées automatiquement. Vous pouvez toujours les lire depuis un album, un artiste ou une playlist.";
 "ignored_genres_none_available" = "Aucun genre chargé pour l'instant.";
 "ignored_genres_clear" = "Tout effacer";
+"lyrics_blur_background" = "Pochette floutée derrière les paroles";
+"lyrics_blur_background_hint" = "Les paroles en plein écran affichent la pochette floutée";
+"lyrics_alignment" = "Alignement des paroles";
+"align_left" = "Gauche";
+"align_center" = "Centré";
+"align_right" = "Droite";
+"align_justify" = "Justifié";

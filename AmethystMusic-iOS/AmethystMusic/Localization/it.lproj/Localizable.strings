@@ -197,3 +197,10 @@
 "ignored_genres_hint" = "I brani di questi generi non compaiono nella home, nella ricerca e nelle code generate automaticamente. Puoi comunque riprodurli da un album, un artista o una playlist.";
 "ignored_genres_none_available" = "Nessun genere caricato.";
 "ignored_genres_clear" = "Cancella tutto";
+"lyrics_blur_background" = "Copertina sfocata dietro il testo";
+"lyrics_blur_background_hint" = "Il testo a schermo intero mostra la copertina sfocata";
+"lyrics_alignment" = "Allineamento del testo";
+"align_left" = "Sinistra";
+"align_center" = "Centro";
+"align_right" = "Destra";
+"align_justify" = "Giustificato";

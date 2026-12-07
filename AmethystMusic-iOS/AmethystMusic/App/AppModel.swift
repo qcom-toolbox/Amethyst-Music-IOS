@@ -24,7 +24,10 @@ final class AppModel: ObservableObject {
     private let downloader = TrackDownloader()
     private let lyricsService = LyricsService()
     private let monitor = NWPathMonitor()
-    private(set) var client: PurpleClient?
+    private(set) var client: PurpleClient? { didSet { coverUrlCache.removeAll() } }
+    /// Cover URL per track id. Looking one up checks the disk for a downloaded cover, which
+    /// every visible row did on every redraw; now it's done once per track.
+    private var coverUrlCache: [Int: URL?] = [:]
     let player = MusicPlayer()
     private var forwarders = Set<AnyCancellable>()
 
@@ -83,6 +86,8 @@ final class AppModel: ObservableObject {
     @Published var dynamicThemeEnabled: Bool
     @Published var dynamicThemeFullPlayerOnly: Bool
     @Published var dynamicFallbackColor: UInt32
+    @Published var lyricsBlurBackground: Bool
+    @Published var lyricsAlignment: Int
     @Published var dynamicFallbackHarmony: Bool
     @Published var dynamicAlbumColor: RGB?
     @Published var dynamicAccentColor: RGB?
@@ -94,7 +99,7 @@ final class AppModel: ObservableObject {
     @Published var defaultPlaybackSpeed: Float
 
     @Published var showFullPlayer = false
-    @Published var downloadedIds: Set<Int> = []
+    @Published var downloadedIds: Set<Int> = [] { didSet { if downloadedIds != oldValue { coverUrlCache.removeAll() } } }
     @Published var downloadingIds: Set<Int> = []
     @Published var downloadProgress: [Int: Double] = [:]
     @Published var isBulkDownloading = false
@@ -118,7 +123,16 @@ final class AppModel: ObservableObject {
     private var lastTrackId: Int?
 
     init() {
-        screen = prefs.hasServer ? .login : .setup
+        // With saved credentials (or a session cookie) we sign in by ourselves, so show the launch
+        // screen rather than flashing the login form first.
+        if prefs.hasServer {
+            let hasSaved = prefs.savedUsername?.nonBlank != nil && prefs.savedPassword?.nonBlank != nil
+            let hasCookie = prefs.serverUrl.flatMap(URL.init(string:))
+                .map { !(HTTPCookieStorage.shared.cookies(for: $0) ?? []).isEmpty } ?? false
+            screen = (hasSaved || hasCookie) ? .launching : .login
+        } else {
+            screen = .setup
+        }
         serverUrl = prefs.serverUrl ?? ""
         ignoredGenres = prefs.ignoredGenres
         language = prefs.language
@@ -127,6 +141,8 @@ final class AppModel: ObservableObject {
         dynamicThemeEnabled = prefs.dynamicThemeEnabled
         dynamicThemeFullPlayerOnly = prefs.dynamicThemeFullPlayerOnly
         dynamicFallbackColor = prefs.dynamicFallbackColor
+        lyricsBlurBackground = prefs.lyricsBlurBackground
+        lyricsAlignment = prefs.lyricsAlignment
         dynamicFallbackHarmony = prefs.dynamicFallbackHarmony
         isAdmin = prefs.isAdmin
         adminModeEnabled = prefs.adminModeEnabled
@@ -443,12 +459,22 @@ final class AppModel: ObservableObject {
     }
 
     func coverUrl(_ track: Track) -> URL? {
-        if let server = prefs.serverUrl, let local = offlineLibrary.coverURL(server: server, trackId: track.id) { return local }
-        return client?.coverUrl(track.id)
+        if let hit = coverUrlCache[track.id] { return hit }
+        let url: URL?
+        if let server = prefs.serverUrl, let local = offlineLibrary.coverURL(server: server, trackId: track.id) {
+            url = local
+        } else {
+            url = client?.coverUrl(track.id)
+        }
+        coverUrlCache[track.id] = url
+        return url
     }
 
     func playlistCovers(_ playlist: Playlist, limit: Int = 8) -> [URL] {
-        let byId = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // Built once per library change instead of once per playlist card per redraw.
+        let byId = cached("tracksById", version: libraryVersion) {
+            Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        }
         var seen = Set<URL>()
         return playlist.songIds.prefix(limit).compactMap { byId[$0] }.compactMap(coverUrl).filter { seen.insert($0).inserted }
     }
@@ -514,10 +540,13 @@ final class AppModel: ObservableObject {
                     offlineOnlyMode = false
                     loadLibrary()
                     refreshUserAffinity()
-                    screen = .main
+                    withAnimation(.easeInOut(duration: 0.35)) { screen = .main }
+                } else {
+                    withAnimation(.easeInOut(duration: 0.35)) { screen = .login }
                 }
             } catch {
                 client.clearSession()
+                withAnimation(.easeInOut(duration: 0.35)) { screen = .login }
             }
         }
     }
@@ -761,6 +790,8 @@ final class AppModel: ObservableObject {
     }
 
     func setDynamicThemeFullPlayerOnly(_ v: Bool) { dynamicThemeFullPlayerOnly = v; prefs.dynamicThemeFullPlayerOnly = v }
+    func setLyricsBlurBackground(_ v: Bool) { lyricsBlurBackground = v; prefs.lyricsBlurBackground = v }
+    func setLyricsAlignment(_ v: Int) { lyricsAlignment = v; prefs.lyricsAlignment = v }
 
     func setDynamicFallback(_ color: UInt32, _ harmony: Bool) {
         dynamicFallbackColor = color; prefs.dynamicFallbackColor = color
@@ -967,7 +998,10 @@ final class AppModel: ObservableObject {
         do {
             try await downloader.download(client: client, track: track, server: server, library: offlineLibrary) { p in
                 Task { @MainActor in
-                    if self.downloadingIds.contains(track.id) { self.downloadProgress[track.id] = p }
+                    // Only publish whole-percent steps: each update redraws the visible lists.
+                    guard self.downloadingIds.contains(track.id) else { return }
+                    let old = self.downloadProgress[track.id] ?? 0
+                    if p >= 1 || p - old >= 0.01 { self.downloadProgress[track.id] = p }
                 }
             }
             refreshOfflineState()

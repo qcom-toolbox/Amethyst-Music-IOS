@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import ImageIO
+import CoreImage
 
 /// Small replacement for Coil: memory + disk-cached image loading that also handles local
 /// file URLs (downloaded covers) and the server's cookie session.
@@ -74,6 +75,56 @@ actor ImageLoader {
     }
 }
 
+/// Blurred copies of covers, rendered once with Core Image from a ~120 px version and cached.
+/// A SwiftUI `.blur()` re-blurs every frame (while scrolling, animating…), which is very slow
+/// on older iPhones; a pre-blurred bitmap costs nothing to draw.
+enum CoverBlur {
+    nonisolated(unsafe) private static let cache = NSCache<NSURL, UIImage>()
+    private static let context = CIContext(options: [.useSoftwareRenderer: false])
+
+    static func cached(_ url: URL) -> UIImage? { cache.object(forKey: url as NSURL) }
+
+    static func image(for url: URL) async -> UIImage? {
+        if let hit = cached(url) { return hit }
+        guard let cover = await ImageLoader.shared.image(for: url) else { return nil }
+        let result = await Task.detached(priority: .userInitiated) { blur(cover) }.value
+        if let result { cache.setObject(result, forKey: url as NSURL) }
+        return result
+    }
+
+    private static func blur(_ image: UIImage) -> UIImage? {
+        guard let cg = image.cgImage else { return nil }
+        let input = CIImage(cgImage: cg)
+        let scale = 120 / max(input.extent.width, input.extent.height, 1)
+        let small = input.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let blurred = small.clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 6])
+            .cropped(to: small.extent)
+        guard let out = context.createCGImage(blurred, from: small.extent) else { return nil }
+        return UIImage(cgImage: out)
+    }
+}
+
+/// A pre-blurred cover that fills its frame without ever changing the layout.
+struct BlurredCoverImage: View {
+    let url: URL?
+    @State private var image: UIImage?
+
+    var body: some View {
+        Color.black
+            .overlay {
+                if let shown = image ?? url.flatMap(CoverBlur.cached) {
+                    Image(uiImage: shown).resizable().scaledToFill()
+                }
+            }
+            .clipped()
+            .task(id: url) {
+                guard let url else { image = nil; return }
+                image = await CoverBlur.image(for: url)
+            }
+    }
+}
+
 /// AsyncImage-like view backed by [ImageLoader], with a placeholder SF Symbol.
 struct CoverImage: View {
     let url: URL?
@@ -101,7 +152,9 @@ struct CoverImage: View {
             guard let url else { image = nil; return }
             if let c = ImageLoader.shared.cached(url) { image = c; return }
             image = nil
-            image = await ImageLoader.shared.image(for: url)
+            let loaded = await ImageLoader.shared.image(for: url)
+            // Fade in covers that had to load; cached ones are already shown on the first frame.
+            withAnimation(.easeOut(duration: 0.2)) { image = loaded }
         }
     }
 }

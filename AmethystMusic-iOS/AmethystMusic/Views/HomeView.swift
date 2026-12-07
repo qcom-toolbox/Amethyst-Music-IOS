@@ -49,10 +49,14 @@ struct HomeSection: View {
                     LazyHStack(alignment: .top, spacing: 12) {
                         if tracks.isEmpty {
                             ForEach(0..<6, id: \.self) { _ in HomeTrackCardPlaceholder() }
+                                .transition(.opacity)
                         } else {
                             ForEach(tracks) { HomeTrackCard(track: $0) }
+                                .transition(.opacity)
                         }
                     }
+                    // Cards fade in over the placeholders instead of popping in.
+                    .animation(.easeOut(duration: 0.3), value: tracks.isEmpty)
                     .padding(.horizontal, 16)
                     .scrollTargetLayoutCompat()
                 }
@@ -70,31 +74,38 @@ struct HomeTrackCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ZStack(alignment: .topTrailing) {
+            // ⋯ sits beside the title, not on top of the cover: on iOS 15 a Menu layered over the
+            // cover's play button / long-press menu never received its taps.
+            Button { model.playTrack(track) } label: {
                 CoverImage(url: model.coverUrl(track))
                     .frame(width: 140, height: 140)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .onTapGesture { model.playTrack(track) }
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .contextMenuCompat { TrackMenuItems(track: track) } preview: {
+                CoverImage(url: model.coverUrl(track)).frame(width: 260, height: 260)
+            }
+            HStack(alignment: .top, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(theme.text)
+                        .lineLimit(1)
+                    ArtistNameText(artist: track.artist, font: .caption, enabled: model.artistLinksEnabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Menu {
                     TrackMenuItems(track: track)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.footnote.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 28, height: 28)
-                        .background(.black.opacity(0.35), in: Circle())
-                        .padding(6)
+                        .foregroundStyle(theme.textMuted)
+                        .frame(width: 28, height: 34)
+                        .contentShape(Rectangle())
                 }
             }
-            .contextMenuCompat { TrackMenuItems(track: track) } preview: {
-                CoverImage(url: model.coverUrl(track)).frame(width: 260, height: 260)
-            }
-            Text(track.title)
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(theme.text)
-                .lineLimit(1)
-                .padding(.top, 4)
-            ArtistNameText(artist: track.artist, font: .caption, enabled: model.artistLinksEnabled)
+            .padding(.top, 4)
         }
         .frame(width: 140)
     }

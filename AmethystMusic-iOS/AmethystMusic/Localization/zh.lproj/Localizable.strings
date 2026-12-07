@@ -197,3 +197,10 @@
 "ignored_genres_hint" = "这些流派的曲目不会出现在首页、搜索结果和自动生成的播放队列中。你仍可从专辑、艺人或播放列表中播放它们。";
 "ignored_genres_none_available" = "尚未加载流派。";
 "ignored_genres_clear" = "全部清除";
+"lyrics_blur_background" = "歌词背景模糊封面";
+"lyrics_blur_background_hint" = "全屏歌词显示模糊的专辑封面";
+"lyrics_alignment" = "歌词对齐";
+"align_left" = "左对齐";
+"align_center" = "居中";
+"align_right" = "右对齐";
+"align_justify" = "两端对齐";

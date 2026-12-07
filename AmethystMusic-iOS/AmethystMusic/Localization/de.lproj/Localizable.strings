@@ -197,3 +197,10 @@
 "ignored_genres_hint" = "Titel dieser Genres erscheinen nicht mehr auf der Startseite, in der Suche und in automatisch erstellten Warteschlangen. Über ein Album, einen Künstler oder eine Playlist lassen sie sich weiterhin abspielen.";
 "ignored_genres_none_available" = "Noch keine Genres geladen.";
 "ignored_genres_clear" = "Alle entfernen";
+"lyrics_blur_background" = "Unscharfes Cover hinter Songtext";
+"lyrics_blur_background_hint" = "Im Vollbild-Songtext erscheint ein unscharfes Albumcover";
+"lyrics_alignment" = "Ausrichtung des Songtexts";
+"align_left" = "Links";
+"align_center" = "Zentriert";
+"align_right" = "Rechts";
+"align_justify" = "Blocksatz";

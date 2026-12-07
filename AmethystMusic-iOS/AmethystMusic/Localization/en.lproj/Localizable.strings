@@ -199,3 +199,10 @@
 "ignored_genres_hint" = "Tracks in these genres are kept out of Home, search and auto-generated queues. You can still play them from an album, artist or playlist.";
 "ignored_genres_none_available" = "No genres loaded yet.";
 "ignored_genres_clear" = "Clear all";
+"lyrics_blur_background" = "Blurred Cover Behind Lyrics";
+"lyrics_blur_background_hint" = "Full-screen lyrics show a blurred copy of the album cover";
+"lyrics_alignment" = "Lyrics Alignment";
+"align_left" = "Left";
+"align_center" = "Centre";
+"align_right" = "Right";
+"align_justify" = "Justified";
