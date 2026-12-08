@@ -1,0 +1,6 @@
+libwebp 1.6.0, decoder-only scalar C sources, unchanged upstream.
+Source: https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz
+Includes src/dec/*.c and the decoder COMMON_SOURCES from src/{dsp,utils}.
+Amethyst addition: src/webp/config.h (compiled with -DHAVE_CONFIG_H so no NEON/SSE code is expected).
+Why: the server serves covers as WebP, which UIImage only decodes from iOS 14. See AMImageLoader.m.
+COPYING, PATENTS and AUTHORS are the upstream notices (BSD-3-Clause).
