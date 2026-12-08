@@ -1,10 +1,16 @@
 #import "AMImageLoader.h"
 #import "AMAppModel.h"
+#import "AMClient.h"
+#import "src/webp/decode.h"
+
+@interface AMImageLoader () <NSURLSessionDelegate>
+@end
 
 @implementation AMImageLoader {
     NSCache *_memory;
     NSURLSession *_session;
     NSMutableDictionary<NSURL *, NSMutableArray *> *_waiting;
+    NSString *_trustedHost; // the configured server's host; read on the session's delegate queue
 }
 
 + (instancetype)shared {
@@ -22,7 +28,10 @@
         config.URLCache = [[NSURLCache alloc] initWithMemoryCapacity:20 * 1024 * 1024 diskCapacity:200 * 1024 * 1024 diskPath:@"covers"];
         config.requestCachePolicy = NSURLRequestReturnCacheDataElseLoad;
         config.HTTPCookieStorage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
-        _session = [NSURLSession sessionWithConfiguration:config];
+        // Needs a delegate: like AMClient and the downloader, cover requests must accept the
+        // configured server's certificate. Without it, servers whose chain iOS 7–12 doesn't trust
+        // (self-signed, or Let's Encrypt's ISRG root on older trust stores) serve the API but no covers.
+        _session = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
         _waiting = [NSMutableDictionary dictionary];
     }
     return self;
@@ -30,8 +39,36 @@
 
 - (UIImage *)cachedImageForURL:(NSURL *)url { return url ? [_memory objectForKey:url] : nil; }
 
+static BOOL AMIsWebP(NSData *data) {
+    if (data.length < 12) return NO;
+    const char *b = data.bytes;
+    return memcmp(b, "RIFF", 4) == 0 && memcmp(b + 8, "WEBP", 4) == 0;
+}
+
+static void AMFreeWebP(void *info, const void *pixels, size_t size) { WebPFree((void *)pixels); }
+
+/// The server serves covers as WebP, which UIImage only decodes from iOS 14: decode those with
+/// the bundled libwebp (AmethystMusic/ThirdParty/libwebp) on every iOS version so 7–14 behave the same.
+static UIImage *AMDecodeWebP(NSData *data) {
+    int w = 0, h = 0;
+    uint8_t *rgba = WebPDecodeRGBA(data.bytes, data.length, &w, &h);
+    if (!rgba || w <= 0 || h <= 0) { if (rgba) WebPFree(rgba); return nil; }
+    size_t stride = (size_t)w * 4;
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, rgba, stride * h, AMFreeWebP);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGImageRef cg = CGImageCreate(w, h, 8, 32, stride, space, kCGBitmapByteOrderDefault | kCGImageAlphaLast,
+                                  provider, NULL, NO, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    if (!cg) return nil;
+    UIImage *image = [UIImage imageWithCGImage:cg];
+    CGImageRelease(cg);
+    return image;
+}
+
 static UIImage *AMThumbnail(NSData *data) {
-    UIImage *image = data ? [UIImage imageWithData:data] : nil;
+    UIImage *image = nil;
+    if (data) image = AMIsWebP(data) ? AMDecodeWebP(data) : [UIImage imageWithData:data];
     if (!image) return nil;
     CGFloat maxSide = 600;
     CGSize s = image.size;
@@ -66,10 +103,26 @@ static UIImage *AMThumbnail(NSData *data) {
         });
         return;
     }
-    [[_session dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+    NSString *serverHost = [NSURL URLWithString:[AMAppModel shared].prefs.serverUrl ?: @""].host;
+    @synchronized (self) { _trustedHost = [serverHost copy]; }
+    NSURLRequest *request = [NSURLRequest requestWithURL:url];
+    [[_session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger code = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 200;
-        [self finish:url image:(error || code >= 400) ? nil : AMThumbnail(data)];
+        UIImage *image = (error || code >= 400) ? nil : AMThumbnail(data);
+        if (!image) {
+            // Don't let ReturnCacheDataElseLoad replay a bad response (login page, error) forever.
+            [self->_session.configuration.URLCache removeCachedResponseForRequest:request];
+            NSLog(@"[AMImageLoader] cover failed %@: HTTP %ld, %lu bytes, %@", url, (long)code, (unsigned long)data.length, error);
+        }
+        [self finish:url image:image];
     }] resume];
+}
+
+- (void)URLSession:(NSURLSession *)session didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+ completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))completionHandler {
+    NSString *host;
+    @synchronized (self) { host = _trustedHost; }
+    AMHandleServerTrust(challenge, host, completionHandler);
 }
 
 - (void)clear {

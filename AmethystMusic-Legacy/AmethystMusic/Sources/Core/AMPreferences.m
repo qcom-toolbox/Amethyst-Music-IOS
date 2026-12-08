@@ -14,12 +14,12 @@ static void AMKeychainDelete(NSString *key) {
     SecItemDelete((__bridge CFDictionaryRef)AMKeychainQuery(key));
 }
 
-static void AMKeychainSet(NSString *key, NSString *value) {
+static OSStatus AMKeychainSet(NSString *key, NSString *value) {
     AMKeychainDelete(key);
     NSMutableDictionary *q = AMKeychainQuery(key);
     q[(__bridge id)kSecValueData] = [value dataUsingEncoding:NSUTF8StringEncoding];
     q[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
-    SecItemAdd((__bridge CFDictionaryRef)q, NULL);
+    return SecItemAdd((__bridge CFDictionaryRef)q, NULL);
 }
 
 static NSString *AMKeychainGet(NSString *key) {
@@ -27,9 +27,65 @@ static NSString *AMKeychainGet(NSString *key) {
     q[(__bridge id)kSecReturnData] = @YES;
     q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
     CFTypeRef out = NULL;
-    if (SecItemCopyMatching((__bridge CFDictionaryRef)q, &out) != errSecSuccess || !out) return nil;
+    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)q, &out);
+    if (status != errSecSuccess || !out) {
+        if (status != errSecItemNotFound) NSLog(@"[AMPreferences] keychain read failed: %d", (int)status);
+        return nil;
+    }
     NSData *data = (__bridge_transfer NSData *)out;
     return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+// Fallback for builds whose signature carries no keychain entitlement (some sideloaders, ldid,
+// AppSync installs): SecItemAdd then fails, typically with -34018, and nothing would persist.
+// The password then goes to a file in Application Support that is excluded from backups and
+// readable only once the device has been unlocked after boot.
+static NSString *AMCredentialFile(NSString *key) {
+    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject
+                     stringByAppendingPathComponent:@"Credentials"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:dir]) {
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+        [[NSURL fileURLWithPath:dir] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:NULL];
+    }
+    return [dir stringByAppendingPathComponent:key];
+}
+
+static BOOL AMFileSet(NSString *key, NSString *value) {
+    NSString *path = AMCredentialFile(key);
+    NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
+    NSError *error = nil;
+    BOOL ok = [data writeToFile:path options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
+                          error:&error];
+    if (!ok) NSLog(@"[AMPreferences] credential file write failed: %@", error);
+    return ok;
+}
+
+static NSString *AMFileGet(NSString *key) {
+    NSData *data = [NSData dataWithContentsOfFile:AMCredentialFile(key)];
+    return data.length ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+}
+
+static void AMFileDelete(NSString *key) {
+    [[NSFileManager defaultManager] removeItemAtPath:AMCredentialFile(key) error:NULL];
+}
+
+static void AMSecretSet(NSString *key, NSString *value) {
+    OSStatus status = AMKeychainSet(key, value);
+    // Read back too: a write can report success and still not be readable under some signatures.
+    if (status == errSecSuccess && [AMKeychainGet(key) isEqualToString:value]) {
+        AMFileDelete(key);
+        return;
+    }
+    NSLog(@"[AMPreferences] keychain unavailable (%d), saving %@ to a protected file", (int)status, key);
+    AMFileSet(key, value);
+}
+
+static NSString *AMSecretGet(NSString *key) { return AMKeychainGet(key) ?: AMFileGet(key); }
+
+static void AMSecretDelete(NSString *key) {
+    AMKeychainDelete(key);
+    AMFileDelete(key);
 }
 
 @implementation AMPreferences {
@@ -52,8 +108,8 @@ static NSString *AMKeychainGet(NSString *key) {
 }
 - (NSString *)savedUsername { return [_d stringForKey:@"username"]; }
 - (void)setSavedUsername:(NSString *)v { [_d setObject:v forKey:@"username"]; }
-- (NSString *)savedPassword { return AMKeychainGet(@"password"); }
-- (void)setSavedPassword:(NSString *)v { if (v) AMKeychainSet(@"password", v); else AMKeychainDelete(@"password"); }
+- (NSString *)savedPassword { return AMSecretGet(@"password"); }
+- (void)setSavedPassword:(NSString *)v { if (v.length) AMSecretSet(@"password", v); else AMSecretDelete(@"password"); }
 - (BOOL)isAdmin { return [_d boolForKey:@"is_admin"]; }
 - (void)setIsAdmin:(BOOL)v { [_d setBool:v forKey:@"is_admin"]; }
 - (BOOL)adminModeEnabled { return [_d boolForKey:@"admin_mode_enabled"]; }
@@ -97,11 +153,13 @@ static NSString *AMKeychainGet(NSString *key) {
 - (void)saveUsername:(NSString *)username password:(NSString *)password {
     self.savedUsername = username;
     self.savedPassword = password;
+    [_d synchronize]; // iOS 7–11 can lose unsynced defaults when the app is killed from the switcher.
 }
 
 - (void)clearCredentials {
     self.savedUsername = nil;
     self.savedPassword = nil;
+    [_d synchronize];
 }
 
 + (NSString *)normalizeServerUrl:(NSString *)raw {

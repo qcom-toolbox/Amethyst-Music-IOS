@@ -34,13 +34,14 @@ def walk(sub, exts):
     return out
 
 
-sources = walk("Sources", {".m"})
-headers = walk("Sources", {".h", ".pch"})
+# libwebp (decoder only): the server's covers are WebP, which UIImage can't decode before iOS 14.
+sources = walk("Sources", {".m"}) + walk("ThirdParty", {".c"})
+headers = walk("Sources", {".h", ".pch"}) + walk("ThirdParty", {".h"})
 resources = walk("Resources", {".png", ".storyboard"})
 lprojs = sorted(os.path.relpath(os.path.join(APP, "Resources/Localization", d), APP)
                 for d in os.listdir(os.path.join(APP, "Resources/Localization")) if d.endswith(".lproj"))
 
-FILETYPES = {".m": "sourcecode.c.objc", ".h": "sourcecode.c.h", ".pch": "sourcecode.c.h", ".png": "image.png",
+FILETYPES = {".m": "sourcecode.c.objc", ".c": "sourcecode.c.c", ".h": "sourcecode.c.h", ".pch": "sourcecode.c.h", ".png": "image.png",
              ".storyboard": "file.storyboard", ".plist": "text.plist.xml", ".lproj": "folder"}
 
 objects = {}
@@ -126,7 +127,10 @@ target_common = {
     "ARCHS": '"$(ARCHS_STANDARD)"',
     "GCC_PREFIX_HEADER": "AmethystMusic/Sources/AMPrefix.pch",
     "GCC_PRECOMPILE_PREFIX_HEADER": "YES",
-    "HEADER_SEARCH_PATHS": '("$(SRCROOT)/AmethystMusic/Sources", "$(SRCROOT)/AmethystMusic/Sources/Core", "$(SRCROOT)/AmethystMusic/Sources/Player", "$(SRCROOT)/AmethystMusic/Sources/UI")',
+    "HEADER_SEARCH_PATHS": '("$(SRCROOT)/AmethystMusic/Sources", "$(SRCROOT)/AmethystMusic/Sources/Core", "$(SRCROOT)/AmethystMusic/Sources/Player", "$(SRCROOT)/AmethystMusic/Sources/UI", "$(SRCROOT)/AmethystMusic/ThirdParty/libwebp")',
+    # Scalar libwebp: HAVE_CONFIG_H makes it read ThirdParty/libwebp/src/webp/config.h instead of
+    # assuming NEON sources on arm64.
+    "GCC_PREPROCESSOR_DEFINITIONS": '("HAVE_CONFIG_H=1", "$(inherited)")',
     "INFOPLIST_FILE": "AmethystMusic/Info.plist",
     "PRODUCT_BUNDLE_IDENTIFIER": '"com.amethyst-music.ios"',
     "PRODUCT_NAME": "AmethystMusicLegacy",

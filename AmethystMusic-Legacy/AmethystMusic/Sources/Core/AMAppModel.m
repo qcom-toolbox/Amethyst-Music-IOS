@@ -553,15 +553,33 @@ static NSComparisonResult AMByName(AMSummary *a, AMSummary *b) { return [a.name.
     self.screen = AMScreenMain;
 }
 
-- (void)tryRestoreSession {
+- (void)tryRestoreSession { [self tryRestoreSessionAttempt:0]; }
+
+- (void)tryRestoreSessionAttempt:(NSInteger)attempt {
     AMClient *client = _client;
     if (!client) return;
     NSString *u = AMNonBlank(_prefs.savedUsername), *p = AMNonBlank(_prefs.savedPassword);
+    NSLog(@"[AMAppModel] restore session: username %@, password %@", u ? @"saved" : @"missing", p ? @"saved" : @"missing");
     if (u && p) {
         self.isLoading = YES;
         [client login:u password:p done:^(BOOL admin, NSError *error) {
+            if (client != self.client || self.screen == AMScreenMain) { self.isLoading = NO; return; }
+            if (error) {
+                // A network failure right after launch (radio still waking up, server slow) is not a
+                // rejected password: retry a few times, then leave the saved password on the login form.
+                BOOL network = [error.domain isEqualToString:NSURLErrorDomain];
+                NSLog(@"[AMAppModel] restore login failed (attempt %ld): %@", (long)attempt + 1, error);
+                if (network && attempt < 2) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((attempt + 1) * 2 * NSEC_PER_SEC)),
+                                   dispatch_get_main_queue(), ^{ [self tryRestoreSessionAttempt:attempt + 1]; });
+                    return;
+                }
+                self.isLoading = NO;
+                [client clearSession];
+                if (network) { self.loginError = AMTrf(@"error_connection_failed", error.localizedDescription ?: @""); [self changed]; }
+                return;
+            }
             self.isLoading = NO;
-            if (error) { [client clearSession]; return; }
             [self enterMainAsAdmin:admin user:u password:p save:NO];
         }];
     } else if ([client hasValidSession]) {

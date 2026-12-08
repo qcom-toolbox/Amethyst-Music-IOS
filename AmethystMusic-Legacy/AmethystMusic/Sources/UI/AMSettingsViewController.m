@@ -95,6 +95,8 @@ static UIImage *AMRainbowDisc(CGFloat size) {
         UILabel *l = AMMakeLabel(AMFont(11, on ? AMWeightBold : AMWeightRegular), on ? theme.accent : theme.textMuted, 1);
         l.text = p.name;
         l.textAlignment = NSTextAlignmentCenter;
+        l.adjustsFontSizeToFitWidth = YES;
+        l.minimumScaleFactor = 0.75;
         l.frame = CGRectMake(0, 58, 72, 16);
         [b addSubview:l];
         [_scroll addSubview:b];

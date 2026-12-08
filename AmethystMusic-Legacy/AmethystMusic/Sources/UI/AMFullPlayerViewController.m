@@ -108,12 +108,15 @@ static UIButton *AMPlayerButton(NSString *icon, NSString *label, id target, SEL 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height, cy = h / 2;
+    // The play button follows the height the player gives this view (72 pt, 60 pt on 3.5" screens).
+    CGFloat r = floor(MIN(72, MAX(48, h - 8)) / 2);
     _shuffle.frame = CGRectMake(0, cy - 22, 44, 44);
     _loop.frame = CGRectMake(w - 44, cy - 22, 44, 44);
-    _play.frame = CGRectMake(w / 2 - 36, cy - 36, 72, 72);
-    CGFloat gap = (w / 2 - 36 - 44) / 2;
+    _play.frame = CGRectMake(w / 2 - r, cy - r, r * 2, r * 2);
+    _play.layer.cornerRadius = r;
+    CGFloat gap = (w / 2 - r - 44) / 2;
     _prev.frame = CGRectMake(44 + gap - 22, cy - 22, 44, 44);
-    _next.frame = CGRectMake(w / 2 + 36 + gap - 22, cy - 22, 44, 44);
+    _next.frame = CGRectMake(w / 2 + r + gap - 22, cy - 22, 44, 44);
 }
 @end
 
@@ -234,6 +237,8 @@ static UIButton *AMPlayerButton(NSString *icon, NSString *label, id target, SEL 
     _close = AMPlayerButton(@"chevron_down", AMTr(@"close_player"), self, @selector(closeTapped));
     _nowPlaying = AMMakeLabel(AMFont(12, AMWeightBold), [UIColor grayColor], 1);
     _nowPlaying.textAlignment = NSTextAlignmentCenter;
+    _nowPlaying.adjustsFontSizeToFitWidth = YES;
+    _nowPlaying.minimumScaleFactor = 0.6;
     _nowPlaying.attributedText = [[NSAttributedString alloc] initWithString:AMTr(@"now_playing").uppercaseString attributes:@{NSKernAttributeName: @1.5}];
     _airplay = [[MPVolumeView alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
     _airplay.showsVolumeSlider = NO;
@@ -259,10 +264,13 @@ static UIButton *AMPlayerButton(NSString *icon, NSString *label, id target, SEL 
     [_coverShadow addGestureRecognizer:right];
     _title = AMMakeLabel(AMFont(22, AMWeightBold), [UIColor whiteColor], 1);
     _artist = AMMakeLabel(AMFont(17, AMWeightRegular), [UIColor whiteColor], 1);
+    // Long titles shrink a little before they truncate, which matters on 320-pt-wide screens.
+    for (UILabel *l in @[_title, _artist]) { l.adjustsFontSizeToFitWidth = YES; l.minimumScaleFactor = 0.75; }
     _artist.userInteractionEnabled = YES;
     [_artist addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(artistTapped:)]];
     _album = [UIButton buttonWithType:UIButtonTypeCustom];
     _album.titleLabel.font = AMFont(15, AMWeightRegular);
+    _album.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     _album.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     [_album addTarget:self action:@selector(albumTapped) forControlEvents:UIControlEventTouchUpInside];
     _seek = [AMSeekView new];
@@ -347,35 +355,60 @@ static UIButton *AMPlayerButton(NSString *icon, NSString *label, id target, SEL 
 
 - (void)layoutBody {
     CGFloat w = _body.bounds.size.width, h = _body.bounds.size.height;
-    CGFloat side = 28;
-    _close.frame = CGRectMake(12, 8, 44, 44);
-    _more.frame = CGRectMake(w - 12 - 44, 8, 44, 44);
-    _lyricsButton.frame = CGRectMake(w - 12 - 88, 8, 44, 44);
+    // 3.5" screens (480 pt, ~460 pt below the status bar) get tighter spacing and smaller controls so
+    // the cover keeps a usable size; 4" and up keep the original metrics.
+    BOOL compact = h < 520;
+    CGFloat side = w < 350 ? 20 : 28;
+    CGFloat barY = compact ? 2 : 8;
+    _close.frame = CGRectMake(12, barY, 44, 44);
+    _more.frame = CGRectMake(w - 12 - 44, barY, 44, 44);
+    _lyricsButton.frame = CGRectMake(w - 12 - 88, barY, 44, 44);
     [_airplay sizeToFit];
     CGSize ap = _airplay.bounds.size;
     if (ap.width < 1) ap = CGSizeMake(32, 32);
-    _airplay.frame = CGRectMake(w - 12 - 88 - 6 - ap.width, 8 + (44 - ap.height) / 2, ap.width, ap.height);
-    _nowPlaying.frame = CGRectMake(60, 20, w - 120 - 100, 20);
-    _nowPlaying.center = CGPointMake(w / 2 - 20, 30);
+    CGFloat apX = w - 12 - 88 - 6 - ap.width;
+    _airplay.frame = CGRectMake(apX, barY + (44 - ap.height) / 2, ap.width, ap.height);
+    // "Now playing" sits between the close button and the AirPlay button, shrinking if needed.
+    CGFloat npLeft = 60, npRight = (_airplay.hidden ? w - 12 - 88 : apX) - 4;
+    CGFloat npW = MIN(w - 2 * npLeft, npRight - npLeft);
+    CGFloat npX = MIN((w - npW) / 2, npRight - npW);
+    _nowPlaying.frame = CGRectMake(npX, barY + 12, npW, 20);
+    // Letter-spaced text does not auto-shrink, so pick the spacing and size that fit (French and
+    // German labels are long on 320-pt screens).
+    NSString *np = AMTr(@"now_playing").uppercaseString;
+    CGFloat kern = 1.5, pt = 12;
+    while (pt > 9) {
+        NSDictionary *attrs = @{NSFontAttributeName: AMFont(pt, AMWeightBold), NSKernAttributeName: @(kern)};
+        if ([np sizeWithAttributes:attrs].width <= npW) break;
+        if (kern > 0.5) kern -= 0.5; else pt -= 0.5;
+    }
+    _nowPlaying.attributedText = [[NSAttributedString alloc] initWithString:np attributes:@{
+        NSFontAttributeName: AMFont(pt, AMWeightBold), NSKernAttributeName: @(kern),
+        NSForegroundColorAttributeName: _nowPlaying.textColor ?: [UIColor grayColor]}];
 
     // Bottom-up: up next, transport, seek, texts; the cover takes what remains.
-    CGFloat y = h - 52;
-    _upNext.frame = CGRectMake(0, y, w, 48);
-    y -= 8 + 80;
-    _transport.frame = CGRectMake(side, y, w - side * 2, 80);
-    y -= 8 + 52;
+    CGFloat upNextH = compact ? 40 : 48, gap = compact ? 4 : 8;
+    CGFloat transportH = compact ? 64 : 80;
+    CGFloat y = h - upNextH - (compact ? 0 : 4);
+    _upNext.frame = CGRectMake(0, y, w, upNextH);
+    y -= gap + transportH;
+    _transport.frame = CGRectMake(side, y, w - side * 2, transportH);
+    y -= gap + 52;
     _seek.frame = CGRectMake(side, y, w - side * 2, 52);
-    y -= 16;
+    y -= compact ? 8 : 16;
     BOOL hasAlbum = !_album.hidden;
-    if (hasAlbum) { y -= 20; _album.frame = CGRectMake(side, y, w - side * 2, 20); y -= 4; }
-    y -= 22; _artist.frame = CGRectMake(side, y, w - side * 2, 22); y -= 4;
+    CGFloat lineGap = compact ? 2 : 4;
+    if (hasAlbum) { y -= 20; _album.frame = CGRectMake(side, y, w - side * 2, 20); y -= lineGap; }
+    y -= 22; _artist.frame = CGRectMake(side, y, w - side * 2, 22); y -= lineGap;
     y -= 28; _title.frame = CGRectMake(side, y, w - side * 2, 28);
-    CGFloat coverTop = 60, coverBottom = y - 16;
+    CGFloat coverTop = barY + 48, coverBottom = y - (compact ? 10 : 16);
     CGFloat size = MAX(80, MIN(w - side * 2, coverBottom - coverTop));
+    CGFloat radius = MIN(24, size / 8);
     _coverShadow.transform = CGAffineTransformIdentity;
     _coverShadow.frame = CGRectMake((w - size) / 2, coverTop + (coverBottom - coverTop - size) / 2, size, size);
     _cover.frame = _coverShadow.bounds;
-    _coverShadow.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_coverShadow.bounds cornerRadius:24].CGPath;
+    _cover.layer.cornerRadius = radius;
+    _coverShadow.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_coverShadow.bounds cornerRadius:radius].CGPath;
     [self applyCoverScale:NO];
     // Up next: icon above title.
     [_upNext layoutIfNeeded];
@@ -390,9 +423,11 @@ static UIButton *AMPlayerButton(NSString *icon, NSString *label, id target, SEL 
     _collapse.frame = CGRectMake(w - 20 - 44, 14, 44, 44);
     _lyricsTitle.frame = CGRectMake(80, 14, w - 80 - 72, 22);
     _lyricsArtist.frame = CGRectMake(80, 38, w - 80 - 72, 20);
-    CGFloat bottomH = 52 + 16 + 80 + 16;
-    _lyricsTransport.frame = CGRectMake(28, h - 16 - 80, w - 56, 80);
-    _lyricsSeek.frame = CGRectMake(28, h - bottomH, w - 56, 52);
+    BOOL compact = h < 520;
+    CGFloat side = w < 350 ? 20 : 28, transportH = compact ? 64 : 80, pad = compact ? 8 : 16;
+    CGFloat bottomH = 52 + pad + transportH + pad;
+    _lyricsTransport.frame = CGRectMake(side, h - pad - transportH, w - side * 2, transportH);
+    _lyricsSeek.frame = CGRectMake(side, h - bottomH, w - side * 2, 52);
     UIView *body = [_lyricsView viewWithTag:5];
     body.frame = CGRectMake(0, 72, w, h - bottomH - 72 - 8);
     [CATransaction begin];

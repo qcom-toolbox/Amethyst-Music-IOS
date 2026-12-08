@@ -146,12 +146,14 @@ static UILabel *AMCentered(NSString *text, UIFont *font, UIColor *color) {
 
 @implementation AMLoginViewController {
     NSString *_username, *_password;
+    BOOL _submitted;
 }
 
 - (instancetype)init {
     if ((self = [super initGrouped:YES])) {
         _username = [AMAppModel shared].prefs.savedUsername ?: @"";
-        _password = @"";
+        // Prefilled so a failed automatic login (no network at launch) is one tap away.
+        _password = [AMAppModel shared].prefs.savedPassword ?: @"";
     }
     return self;
 }
@@ -166,12 +168,14 @@ static UILabel *AMCentered(NSString *text, UIFont *font, UIColor *color) {
 - (void)login {
     if (![self canSubmit]) return;
     [self.view endEditing:YES];
+    _submitted = YES;
     [[AMAppModel shared] login:_username password:_password];
 }
 
 - (void)registerUser {
     if (![self canSubmit]) return;
     [self.view endEditing:YES];
+    _submitted = YES;
     [[AMAppModel shared] registerUser:_username password:_password];
 }
 
@@ -230,7 +234,7 @@ static UILabel *AMCentered(NSString *text, UIFont *font, UIColor *color) {
     AMAppModel *m = [AMAppModel shared];
     __weak AMLoginViewController *weakSelf = self;
     NSMutableArray *sections = [NSMutableArray array];
-    BOOL autoLogin = m.isLoading && !_password.length;
+    BOOL autoLogin = m.isLoading && !_submitted;
 
     AMSection *head = [AMSection title:nil];
     [head.rows addObject:AMLogoRow(self, ^NSArray *(AMTheme *t) {

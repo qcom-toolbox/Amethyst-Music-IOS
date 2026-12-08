@@ -11,6 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 SRC="$ROOT/AmethystMusic/Sources"
 RES="$ROOT/AmethystMusic/Resources"
+WEBP="$ROOT/AmethystMusic/ThirdParty/libwebp"
 BUILD="$ROOT/build/ipa"
 OUT="${1:-$ROOT/Amethyst Music Legacy.ipa}"
 NAME="AmethystMusicLegacy"
@@ -26,9 +27,15 @@ mkdir -p "$BUILD/obj" "$APP"
 echo "=== Compiling (target $TARGET) ==="
 find "$SRC" -name '*.m' | while read -r f; do
   xcrun clang -c -O2 -fobjc-arc -x objective-c -target "$TARGET" -isysroot "$SDK" \
-    -include "$SRC/AMPrefix.pch" -I"$SRC" -I"$SRC/Core" -I"$SRC/Player" -I"$SRC/UI" \
+    -include "$SRC/AMPrefix.pch" -I"$SRC" -I"$SRC/Core" -I"$SRC/Player" -I"$SRC/UI" -I"$WEBP" \
     -Wno-deprecated-declarations -Wno-unguarded-availability -Wno-unguarded-availability-new \
     "$f" -o "$BUILD/obj/$(basename "${f%.m}").o"
+done
+
+# libwebp decoder (scalar C): the server's covers are WebP, which UIImage can't decode before iOS 14.
+find "$WEBP/src" -name '*.c' | while read -r f; do
+  xcrun clang -c -O2 -x c -target "$TARGET" -isysroot "$SDK" -DHAVE_CONFIG_H -I"$WEBP" \
+    "$f" -o "$BUILD/obj/webp_$(basename "${f%.c}").o"
 done
 
 echo "=== Linking ==="

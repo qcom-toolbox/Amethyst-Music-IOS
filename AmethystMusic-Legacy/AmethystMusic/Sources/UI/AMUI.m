@@ -56,6 +56,9 @@ UIButton *AMPillButton(NSString *title, NSString *icon, BOOL filled, AMTheme *th
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     [b setTitle:title forState:UIControlStateNormal];
     b.titleLabel.font = AMFont(16, AMWeightSemibold);
+    b.titleLabel.adjustsFontSizeToFitWidth = YES; // "Lecture aléatoire" etc. on 320-pt screens
+    b.titleLabel.minimumScaleFactor = 0.7;
+    b.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     b.layer.cornerRadius = 12;
     b.clipsToBounds = YES;
     UIColor *fg = filled ? theme.onAccent : theme.accent;
@@ -589,6 +592,7 @@ void AMShowTrackMenu(UIViewController *vc, AMTrack *track, UIView *source, BOOL 
     UISearchBar *_searchBar;
     UIRefreshControl *_refresh;
     BOOL _visible, _dirty;
+    CGFloat _keyboardInset;
 }
 
 - (instancetype)initGrouped:(BOOL)grouped {
@@ -645,8 +649,49 @@ void AMShowTrackMenu(UIViewController *vc, AMTrack *track, UIView *source, BOOL 
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(modelChanged) name:AMModelDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(themeChanged) name:AMThemeDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(keyboardWillChange:) name:UIKeyboardWillChangeFrameNotification object:nil];
+    [nc addObserver:self selector:@selector(keyboardWillChange:) name:UIKeyboardWillHideNotification object:nil];
     [self applyTheme];
     [self reload];
+}
+
+/// Keeps text fields above the keyboard, which covers almost half of a 3.5" screen.
+- (void)keyboardWillChange:(NSNotification *)n {
+    if (!self.isViewLoaded || !self.view.window) return;
+    CGFloat overlap = 0;
+    if (![n.name isEqualToString:UIKeyboardWillHideNotification]) {
+        CGRect kb = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+        kb = [self.view convertRect:[self.view.window convertRect:kb fromWindow:nil] fromView:nil];
+        overlap = MAX(0, CGRectGetMaxY(self.view.bounds) - CGRectGetMinY(kb));
+    }
+    if (overlap == _keyboardInset) return;
+    _keyboardInset = overlap;
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
+    if (overlap <= 0) return;
+    UIView *responder = [self findFirstResponderIn:_tableView];
+    if (!responder) return;
+    CGRect r = [_tableView convertRect:responder.bounds fromView:responder];
+    // Also reveal the next row (the "Log in" button under the password field), even across a section gap.
+    NSIndexPath *ip = [_tableView indexPathForRowAtPoint:CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r))];
+    if (ip) {
+        NSIndexPath *next = nil;
+        if (ip.row + 1 < [_tableView numberOfRowsInSection:ip.section]) next = [NSIndexPath indexPathForRow:ip.row + 1 inSection:ip.section];
+        else for (NSInteger sec = ip.section + 1; sec < _tableView.numberOfSections && !next; sec++) {
+            if ([_tableView numberOfRowsInSection:sec]) next = [NSIndexPath indexPathForRow:0 inSection:sec];
+        }
+        if (next) r = CGRectUnion(r, [_tableView rectForRowAtIndexPath:next]);
+    }
+    [_tableView scrollRectToVisible:r animated:YES];
+}
+
+- (UIView *)findFirstResponderIn:(UIView *)v {
+    if (v.isFirstResponder) return v;
+    for (UIView *sub in v.subviews) {
+        UIView *found = [self findFirstResponderIn:sub];
+        if (found) return found;
+    }
+    return nil;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -666,6 +711,7 @@ void AMShowTrackMenu(UIViewController *vc, AMTrack *track, UIView *source, BOOL 
     [super viewDidLayoutSubviews];
     CGFloat top = self.topLayoutGuide.length;
     CGFloat bottom = self.bottomLayoutGuide.length + (self.tabBarController ? AMBottomAccessoryHeight : 0);
+    bottom = MAX(bottom, _keyboardInset);
     UIEdgeInsets insets = UIEdgeInsetsMake(top, 0, bottom, 0);
     if (!UIEdgeInsetsEqualToEdgeInsets(_tableView.contentInset, insets) && !_refresh.refreshing) {
         BOOL atTop = _tableView.contentOffset.y <= -_tableView.contentInset.top + 1;
